@@ -84,7 +84,7 @@ def build_anelasticity_model(solidus):
     def g(x): return np.where(x < 660e3, 20, 10)
     def a(x): return 0.2
     def omega(x): return 1.0
-    return gdrift.CammaranoAnelasticityModel(B, g, a, solidus, omega)
+    return gdrift.CammaranoAnelasticityModel(B=B, g=g, a=a, solidus=solidus, omega=omega)
 
 
 def build_thermodynamic_model():
