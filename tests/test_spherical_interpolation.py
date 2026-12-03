@@ -3,7 +3,8 @@
 import numpy as np
 import pytest
 
-from gdrift.spherical_interpolation import SphericalLinearInterpolator
+from gdrift import spherical_interpolation as si
+from gdrift.spherical_interpolation import NotGlobalError, RepeatedDirectionsError, SphericalLinearInterpolator
 from gdrift.utility import fibonacci_sphere
 
 
@@ -16,6 +17,21 @@ def fibonacci_offset(n):
     return np.column_stack([r * np.cos(phi), r * np.sin(phi), z])
 
 
+def lonlat(lon, lat):
+    lon, lat = np.broadcast_arrays(np.radians(lon), np.radians(lat))
+    lon, lat = lon.ravel(), lat.ravel()
+    return np.column_stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
+
+
+def latlon_grid(spacing, repeat_poles=False):
+    """Node-registered grid with one point at each pole (or a full ring of points there)."""
+    lons = np.arange(0.0, 360.0 - 1e-9, spacing)
+    if repeat_poles:
+        return np.vstack([lonlat(lons, lat) for lat in np.arange(-90.0, 90.0 + 1e-9, spacing)])
+    rings = [lonlat(lons, lat) for lat in np.arange(-90.0 + spacing, 90.0 - spacing / 2, spacing)]
+    return np.vstack([lonlat(0.0, -90.0)] + rings + [lonlat(0.0, 90.0)])
+
+
 def random_directions(n, seed=0):
     q = np.random.default_rng(seed).normal(size=(n, 3))
     return q / np.linalg.norm(q, axis=1)[:, np.newaxis]
@@ -26,102 +42,89 @@ def smooth_field(xyz):
     return x * y + z**2 + np.sin(3 * z)
 
 
-POINT_SETS = {"fibonacci_sphere": fibonacci_sphere, "fibonacci_offset": fibonacci_offset}
-
-
-@pytest.fixture(params=list(POINT_SETS), scope="module")
-def point_set(request):
-    return POINT_SETS[request.param]
-
-
-def test_constant_field_is_exact(point_set):
-    nodes = point_set(2000)
-    interp = SphericalLinearInterpolator(nodes)
-    vertices, weights = interp.locate(random_directions(5000))
-    values = interp.interpolate(np.full(len(nodes), 3.7), vertices, weights)
-    np.testing.assert_allclose(values, 3.7, rtol=0, atol=1e-13)
-
-
-def test_values_at_the_nodes(point_set):
-    nodes = point_set(2000)
-    interp = SphericalLinearInterpolator(nodes)
-    f = smooth_field(interp.nodes)
-    # The radius of the query does not matter.
-    values = interp.interpolate(f, *interp.locate(6.371e6 * nodes))
-    np.testing.assert_allclose(values, f, rtol=0, atol=1e-12)
-
-
-def test_edge_midpoints_and_poles(point_set):
-    nodes = point_set(2000)
-    interp = SphericalLinearInterpolator(nodes)
-    tri = interp.triangles
-    midpoints = interp.nodes[tri[:, 0]] + interp.nodes[tri[:, 1]]
-    poles = np.array([[0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0]], dtype=float)
-    vertices, weights = interp.locate(np.vstack([midpoints, poles]))
-    assert vertices.shape == weights.shape == (len(midpoints) + len(poles), 3)
-    assert np.all(weights >= 0)
-    np.testing.assert_allclose(weights.sum(axis=1), 1.0, rtol=0, atol=1e-14)
-
-
-def test_weights_reproduce_the_query_direction(point_set):
-    nodes = point_set(2000)
-    interp = SphericalLinearInterpolator(nodes)
-    q = random_directions(3000, seed=4)
-    vertices, weights = interp.locate(q)
-    projected = np.einsum("mk,mkj->mj", weights, interp.nodes[vertices])
-    projected /= np.linalg.norm(projected, axis=1)[:, np.newaxis]
-    np.testing.assert_allclose(projected, q, rtol=0, atol=1e-12)
-
-
-def test_several_fields_at_once(point_set):
-    nodes = point_set(1000)
-    interp = SphericalLinearInterpolator(nodes)
-    fields = np.column_stack([smooth_field(interp.nodes), interp.nodes[:, 0]])
-    vertices, weights = interp.locate(random_directions(100))
-    both = interp.interpolate(fields, vertices, weights)
-    assert both.shape == (100, 2)
-    np.testing.assert_allclose(both[:, 1], interp.interpolate(fields[:, 1], vertices, weights), rtol=0, atol=1e-15)
-
-
-def test_nan_at_a_vertex_gives_nan():
-    interp = SphericalLinearInterpolator(fibonacci_offset(500))
-    f = smooth_field(interp.nodes)
-    f[0] = np.nan
-    q = np.vstack([interp.nodes[0], interp.nodes[[0, 1, 2]].mean(axis=0), -interp.nodes[0]])
-    vertices, weights = interp.locate(q)
-    values = interp.interpolate(f, vertices, weights)
-    assert np.isnan(values[0])
-    assert np.isnan(values[1]) == np.any(vertices[1] == 0)
-    assert np.isfinite(values[2])
+POINT_SETS = {
+    "fibonacci_sphere": lambda: fibonacci_sphere(2000),
+    "fibonacci_offset": lambda: fibonacci_offset(2000),
+    "latlon_grid": lambda: latlon_grid(4.0),
+}
 
 
 @pytest.mark.parametrize("name", list(POINT_SETS))
-def test_second_order_convergence(name):
-    q = random_directions(20000, seed=1)
-    truth = smooth_field(q)
-    errors = []
-    for n in (2000, 8000):
-        interp = SphericalLinearInterpolator(POINT_SETS[name](n))
-        values = interp.interpolate(smooth_field(interp.nodes), *interp.locate(q))
-        errors.append(np.sqrt(np.mean((values - truth) ** 2)))
-    assert errors[0] / errors[1] > 3.0
+def test_locate_and_interpolate(name, monkeypatch):
+    interp = SphericalLinearInterpolator(POINT_SETS[name]())
+    nodes, tri = interp.nodes, interp.triangles
+    f = smooth_field(nodes)
+    two = np.column_stack([np.full(len(nodes), 3.7), f])
 
+    # At the nodes, at any radius: the node values.
+    np.testing.assert_allclose(interp.interpolate(f, *interp.locate(6.371e6 * nodes)), f, rtol=0, atol=1e-12)
 
-def test_regional_point_set_is_refused():
-    nodes = fibonacci_offset(20000)
-    cap = nodes[nodes[:, 2] > np.cos(np.radians(30))]
-    with pytest.raises(ValueError, match="whole sphere"):
-        SphericalLinearInterpolator(cap)
-
-
-def test_duplicate_points_are_refused():
-    nodes = fibonacci_offset(500)
-    with pytest.raises(ValueError, match="duplicate"):
-        SphericalLinearInterpolator(np.vstack([nodes, 2 * nodes[:5]]))
-
-
-def test_many_random_queries_are_located():
-    interp = SphericalLinearInterpolator(fibonacci_sphere(65341))
-    vertices, weights = interp.locate(random_directions(100_000, seed=7))
+    # Edge midpoints, the poles and random directions are found, with weights >= 0 that sum to 1
+    # and that give back the query direction.
+    poles = np.array([[0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0]], dtype=float)
+    q = np.vstack([nodes[tri[:, 0]] + nodes[tri[:, 1]], poles, random_directions(50_000, seed=1)])
+    q /= np.linalg.norm(q, axis=1)[:, np.newaxis]
+    vertices, weights = interp.locate(q)
+    assert vertices.shape == weights.shape == (len(q), 3)
     assert np.all(weights >= 0)
     np.testing.assert_allclose(weights.sum(axis=1), 1.0, rtol=0, atol=1e-14)
+    projected = np.einsum("mk,mkj->mj", weights, nodes[vertices])
+    np.testing.assert_allclose(projected / np.linalg.norm(projected, axis=1)[:, np.newaxis], q, rtol=0, atol=1e-12)
+
+    # One and two fields: a constant is exact, and each column equals its own interpolation.
+    both = interp.interpolate(two, vertices, weights)
+    assert both.shape == (len(q), 2)
+    np.testing.assert_allclose(both[:, 0], 3.7, rtol=0, atol=1e-13)
+    np.testing.assert_allclose(both[:, 1], interp.interpolate(f, vertices, weights), rtol=0, atol=1e-15)
+
+    # The walk (one candidate only) and the search over all triangles (no walk) give the same values.
+    monkeypatch.setattr(si, "N_CANDIDATES", 1)
+    np.testing.assert_allclose(interp.interpolate(f, *interp.locate(q)), both[:, 1], rtol=0, atol=1e-12)
+    monkeypatch.setattr(si, "MAX_WALK_STEPS", 0)
+    q_few = q[-2000:]
+    np.testing.assert_allclose(interp.interpolate(f, *interp.locate(q_few)), both[-2000:, 1], rtol=0, atol=1e-12)
+    monkeypatch.undo()
+
+    # NaN at node a: NaN inside its triangles, but a value at the other nodes of these triangles
+    # and on their edges that do not touch a (there a has weight 0).
+    a, b, c = tri[0]
+    g = f.copy()
+    g[a] = np.nan
+    at = np.vstack([nodes[a], nodes[[a, b, c]].mean(axis=0), nodes[b], nodes[b] + nodes[c]])
+    values = interp.interpolate(g, *interp.locate(at))
+    assert np.isnan(values[0]) and np.isnan(values[1])
+    np.testing.assert_allclose(values[2], f[b], rtol=1e-12)
+    np.testing.assert_allclose(values[3], 0.5 * (f[b] + f[c]), rtol=0, atol=0.05)
+
+
+def test_second_order_convergence():
+    q = random_directions(20000, seed=1)
+    truth = smooth_field(q)
+    for make in (fibonacci_sphere, fibonacci_offset):
+        errors = []
+        for n in (2000, 8000):
+            interp = SphericalLinearInterpolator(make(n))
+            values = interp.interpolate(smooth_field(interp.nodes), *interp.locate(q))
+            errors.append(np.sqrt(np.mean((values - truth) ** 2)))
+        assert errors[0] / errors[1] > 3.0, make.__name__
+
+
+def _cap():
+    nodes = fibonacci_offset(20000)
+    return nodes[nodes[:, 2] > np.cos(np.radians(30))]
+
+
+def _hole():
+    nodes = fibonacci_sphere(2000)
+    return nodes[nodes[:, 2] < np.cos(np.radians(40))]
+
+
+@pytest.mark.parametrize("points, error", [
+    (_cap, NotGlobalError),
+    (_hole, NotGlobalError),
+    (lambda: latlon_grid(4.0, repeat_poles=True), RepeatedDirectionsError),
+    (lambda: np.vstack([fibonacci_offset(500), 2 * fibonacci_offset(500)[:5]]), RepeatedDirectionsError),
+], ids=["cap_30_degrees", "hole_40_degrees", "repeated_poles", "repeated_points"])
+def test_refused_point_sets(points, error):
+    with pytest.raises(error):
+        SphericalLinearInterpolator(points())

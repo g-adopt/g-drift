@@ -83,12 +83,13 @@ gdrift.seismic.SeismicModel : 3D seismic tomography models
 gdrift.utility.interpolate_to_points : Kernel-based interpolation
 """
 
+import warnings
 from abc import ABC, abstractmethod
 from typing import List, Union
 import numpy as np
 from scipy.spatial import cKDTree
 from .utility import enlist, interpolate_to_points, create_labeled_array
-from .spherical_interpolation import SphericalLinearInterpolator
+from .spherical_interpolation import NotGlobalError, RepeatedDirectionsError, SphericalLinearInterpolator
 from .io import load_dataset
 from .datasetnames import DATASET_REGISTRY, DatasetType
 
@@ -236,6 +237,8 @@ class EarthModel3D(AbstractEarthModel):
         self._n_points_per_layer = None
         self._unit_tree = None
         self._lateral_interpolator = None
+        # "kernel", "triangles" or "layer_idw", set by _interpolation_mode()
+        self._mode = None
         self._layer_radii_sorted = None
         self._layer_sort_idx = None
 
@@ -432,56 +435,55 @@ class EarthModel3D(AbstractEarthModel):
             self._n_layers = int(len(layer_sizes))
             self._n_points_per_layer = int(layer_sizes[0])
 
-    def _ensure_layered_tree(self):
-        """Build the lateral interpolator and the layer radii on first use.
+    def _interpolation_mode(self):
+        """Return how `at` interpolates this model, and build its state on first use.
 
-        The lateral step is linear interpolation in the spherical triangles of
-        the points of the first layer. If these points do not cover the whole
-        sphere (a regional model), the lateral step is inverse distance
-        weighting on a unit-sphere KD-tree instead.
+        Returns
+        -------
+        str
+            "kernel" for data that are not layered, "triangles" for layered
+            data whose layer points cover the whole sphere, and "layer_idw"
+            for layered data whose layer points the triangulation refuses
+            (with a warning that gives the reason).
         """
-        if self._layer_radii_sorted is not None:
-            return
+        if self._mode is not None:
+            return self._mode
+
+        self._detect_layer_structure()
+        if self._n_layers is None:
+            self._mode = "kernel"
+            return self._mode
 
         n = self._n_points_per_layer
         r = np.linalg.norm(self.coordinates, axis=1)
-
         layer_radii = np.array([
             np.mean(r[i * n:(i + 1) * n])
             for i in range(self._n_layers)
         ])
+        self._layer_sort_idx = np.argsort(layer_radii)
+        self._layer_radii_sorted = layer_radii[self._layer_sort_idx]
 
         first_layer = self.coordinates[:n]
         try:
             self._lateral_interpolator = SphericalLinearInterpolator(first_layer)
-        except ValueError:
+            self._mode = "triangles"
+        except (NotGlobalError, RepeatedDirectionsError) as err:
+            warnings.warn(
+                "The layers of this model are interpolated laterally with inverse distance "
+                f"weights instead of linearly in triangles, because: {err}", stacklevel=3)
             norms = np.linalg.norm(first_layer, axis=1, keepdims=True)
             self._unit_tree = cKDTree(first_layer / norms)
+            self._mode = "layer_idw"
+        return self._mode
 
-        self._layer_sort_idx = np.argsort(layer_radii)
-        self._layer_radii_sorted = layer_radii[self._layer_sort_idx]
-
-    def _uses_linear_triangles(self):
-        """Return True if `at` interpolates laterally in spherical triangles.
-
-        This is the case for layered data that cover the whole sphere. The
-        method detects the layers and builds the lateral interpolator if
-        this is not done yet.
-        """
-        if self.coordinates is None:
-            return False
-        self._detect_layer_structure()
-        if self._n_layers is None:
-            return False
-        self._ensure_layered_tree()
-        return self._lateral_interpolator is not None
-
-    def _lateral_weights(self, query_unit):
+    def _lateral_weights(self, query_unit, query_r, kernel=None, **kernel_params):
         """Return the node indices, the weights and the chord distance to the nearest node.
 
         The nodes are those of one layer, on the unit sphere. The index and
         weight arrays have shape (M, k), with k = 3 for the triangles and
-        k = `nearest_neighbours` for inverse distance weighting.
+        k = `nearest_neighbours` for the inverse distance weights. In the
+        "layer_idw" mode, `kernel` replaces the default weights 1/d² with the
+        weights of that kernel, at lateral distances in metres.
         """
         if self._lateral_interpolator is not None:
             vertices, weights = self._lateral_interpolator.locate(query_unit)
@@ -491,9 +493,12 @@ class EarthModel3D(AbstractEarthModel):
             return vertices, weights, nearest
 
         dists_2d, idx_2d = self._unit_tree.query(query_unit, k=self.nearest_neighbours)
-        # IDW weights (power = 2) for lateral interpolation
         with np.errstate(divide="ignore", invalid="ignore"):
-            weights = 1.0 / (dists_2d ** 2)
+            if kernel is None:
+                weights = 1.0 / (dists_2d ** 2)
+            else:
+                weights = self._calculate_kernel_weights(
+                    dists_2d * query_r[:, np.newaxis], kernel, **kernel_params)
             weight_sum = np.sum(weights, axis=1, keepdims=True)
             norm_weights = weights / weight_sum
         close = dists_2d[:, 0] < 1e-10
@@ -501,19 +506,17 @@ class EarthModel3D(AbstractEarthModel):
         norm_weights[close, 0] = 1.0
         return idx_2d, norm_weights, dists_2d[:, 0]
 
-    def _layered_at(self, label, coordinates, extrapolate=False):
+    def _layered_at(self, label, coordinates, extrapolate=False, kernel=None, **kernel_params):
         """Interpolate in two steps: laterally within the layers, then in radius.
 
         Step 1, lateral: linear interpolation in the spherical triangles of
         the points of a layer. One search serves all layers and all labels.
-        For a regional model, inverse distance weighting (1/d²) on a
-        unit-sphere KD-tree instead.
+        In the "layer_idw" mode, inverse distance weighting on a unit-sphere
+        KD-tree instead (see `_lateral_weights`).
 
         Step 2, radial: linear interpolation between the two bracketing
         layers, based on the radius of the query point.
         """
-        self._ensure_layered_tree()
-
         labels = enlist(label)
         n = self._n_points_per_layer
         layer_radii = self._layer_radii_sorted
@@ -522,7 +525,8 @@ class EarthModel3D(AbstractEarthModel):
         query_r = np.linalg.norm(coordinates, axis=1)
         query_unit = coordinates / query_r[:, np.newaxis]
 
-        idx_2d, norm_weights, nearest_chord = self._lateral_weights(query_unit)
+        idx_2d, norm_weights, nearest_chord = self._lateral_weights(
+            query_unit, query_r, kernel=kernel, **kernel_params)
 
         # Bracketing depth layers (sorted ascending by radius)
         li_above = np.searchsorted(layer_radii, query_r)
@@ -539,16 +543,14 @@ class EarthModel3D(AbstractEarthModel):
         t = np.clip(t, 0, 1)
 
         # Field offsets for the two bracketing layers
-        offsets_below = (orig_below * n)[:, np.newaxis]
-        offsets_above = (orig_above * n)[:, np.newaxis]
+        offsets_below = orig_below * n
+        offsets_above = orig_above * n
 
         results = []
         for lbl in labels:
             field_data = self.available_fields[lbl]
-            vals_below = field_data[offsets_below + idx_2d]
-            vals_above = field_data[offsets_above + idx_2d]
-            interp_below = np.sum(vals_below * norm_weights, axis=1)
-            interp_above = np.sum(vals_above * norm_weights, axis=1)
+            interp_below = _weighted_sum(field_data[offsets_below[:, np.newaxis] + idx_2d], norm_weights)
+            interp_above = _weighted_sum(field_data[offsets_above[:, np.newaxis] + idx_2d], norm_weights)
             results.append((1 - t) * interp_below + t * interp_above)
 
         result = np.column_stack(results) if len(results) > 1 else results[0]
@@ -577,9 +579,11 @@ class EarthModel3D(AbstractEarthModel):
         layer, are interpolated linearly in the spherical triangles of the
         points of a layer and then linearly in radius. Other data are
         interpolated with a kernel over the nearest neighbours in 3D. If the
-        points of a layer do not cover the whole sphere (a regional model),
-        the lateral step of layered data is inverse distance weighting
-        (1/d²) and `kernel` is not used.
+        points of a layer do not cover the whole sphere evenly or have
+        repeated directions, a warning gives the reason, and the lateral
+        step of layered data is inverse distance weighting (1/d²) over the
+        `nearest_neighbours` nodes of a layer, or the weights of `kernel`
+        if it is given.
 
         `label` can be a list, because the neighbour search or the triangle
         weights are the expensive part of a query. For a list, they are
@@ -596,7 +600,8 @@ class EarthModel3D(AbstractEarthModel):
             the class attribute ``default_kernel`` (falls back to 'idw').
             Layered data that cover the whole sphere use linear interpolation
             in triangles, and a `kernel` or kernel parameters raise a
-            ValueError for them. Options:
+            ValueError for them. For other layered data, see above; there
+            ``default_kernel`` is not used. Options:
             - 'idw': Inverse distance weighting
             - 'gaussian': Gaussian kernel with adaptive or fixed bandwidth
             - 'idw_power': IDW with adjustable power parameter
@@ -626,7 +631,7 @@ class EarthModel3D(AbstractEarthModel):
         -------
         ValueError
             If `kernel` or kernel parameters are given for layered data that
-            cover the whole sphere.
+            cover the whole sphere, or `kernel` is unknown.
         """
         # checking if the quantity is available
         self.check_quantity(label)
@@ -634,18 +639,16 @@ class EarthModel3D(AbstractEarthModel):
         if self.coordinates is None:
             raise ValueError("Coordinates not set for the model")
 
-        if self._uses_linear_triangles() and (kernel is not None or kernel_params):
-            raise ValueError(
-                "This model is stored in layers, which are interpolated linearly in spherical "
-                "triangles and then in radius. The kernel arguments do not apply to it; "
-                "call at() without kernel and kernel parameters.")
-
-        # On first call, try to detect layered structure
-        self._detect_layer_structure()
-
-        # Use layered path when structure was detected
-        if self._n_layers is not None:
+        mode = self._interpolation_mode()
+        if mode == "triangles":
+            if kernel is not None or kernel_params:
+                raise ValueError(
+                    "This model is stored in layers, which are interpolated linearly in spherical "
+                    "triangles and then in radius. The kernel arguments do not apply to it; "
+                    "call at() without kernel and kernel parameters.")
             return self._layered_at(label, coordinates, extrapolate=extrapolate)
+        if mode == "layer_idw":
+            return self._layered_at(label, coordinates, extrapolate=extrapolate, kernel=kernel, **kernel_params)
 
         # Resolve kernel: explicit argument > class default > 'idw'
         if kernel is None:
@@ -780,3 +783,12 @@ class EarthModel3D(AbstractEarthModel):
             raise ValueError(f"Unknown kernel: {kernel}. Choose from: 'idw', 'gaussian', 'idw_power', 'exponential', 'wendland'")
 
         return weights
+
+
+def _weighted_sum(values, weights):
+    """Sum values (M, k) with weights (M, k); a node with weight 0 does not contribute.
+
+    A NaN at a node with weight 0 (for example the third vertex of a triangle
+    for a query on an edge) does not make the result NaN.
+    """
+    return np.where(weights > 0, weights * values, 0.0).sum(axis=1)

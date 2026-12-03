@@ -79,8 +79,9 @@ class SeismicModel(EarthModel3D):
     points in each layer. `at` interpolates these linearly in the spherical
     triangles of a layer and then linearly in radius, and refuses a
     `kernel` argument for them. `default_kernel` applies only to files that
-    are not layered. For a regional layered file, the lateral step is
-    inverse distance weighting (1/d²), and `kernel` is not used.
+    are not layered. All registered layered files cover the whole sphere;
+    regional models are stored as NaN outside their region. For layered
+    data that the triangulation refuses, see `EarthModel3D.at`.
     """
     # Hard coding minimum distance, below which we do not interpolate
     minimum_distance = 1e-3
