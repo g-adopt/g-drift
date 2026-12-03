@@ -83,10 +83,21 @@ def test_from_file_and_at(tmp_path):
     np.testing.assert_allclose(grid.at("age", unit[neighbours]), age(unit[neighbours]), rtol=1e-13)
     assert np.isfinite(grid.at("age", -unit[10]))
 
+    # A hole of 20 degrees around the z axis: with a distance limit NaN inside, values outside
+    holed = unit[unit[:, 2] < np.cos(np.radians(20))]
+    q = random_unit(2000, seed=4)
+    angle = np.degrees(np.arccos(q[:, 2]))
+    limited = FibonacciGrid(holed, {"age": age(holed)}, {"age": "Myr"}, max_distance=300e3).at("age", q)
+    unlimited = FibonacciGrid(holed, {"age": age(holed)}, {"age": "Myr"}).at("age", q)
+    assert np.all(np.isnan(limited[angle < 15])) and np.all(np.isfinite(unlimited))
+    assert np.all(np.isfinite(limited[angle > 21]))
+    np.testing.assert_array_equal(limited[angle > 21], unlimited[angle > 21])
+    assert FibonacciGrid.from_file(write_grid(tmp_path / "limited.h5"), max_distance=300e3).max_distance == 300e3
 
-def _holed():
+
+def _cap():
     unit = fibonacci(5000)
-    return unit[unit[:, 2] < np.cos(np.radians(40))]
+    return unit[unit[:, 2] > np.cos(np.radians(40))]
 
 
 @pytest.mark.parametrize("case, error, match", [
@@ -94,7 +105,7 @@ def _holed():
     ("missing_coordinates", ValueError, "'coordinates' is missing"),
     ("shape_mismatch", ValueError, "shape"),
     ("unknown_label", ValueError, "Unknown quantities"),
-    ("hole", NotGlobalError, "whole sphere"),
+    ("cap", NotGlobalError, "whole sphere"),
 ])
 def test_invalid_input(tmp_path, case, error, match):
     with pytest.raises(error, match=match):
@@ -106,5 +117,5 @@ def test_invalid_input(tmp_path, case, error, match):
             FibonacciGrid(fibonacci(100), {"age": np.zeros(99)}, {"age": "Myr"})
         elif case == "unknown_label":
             FibonacciGrid(fibonacci(100), {"age": np.zeros(100)}, {"age": "Myr"}).at("nope", [[1.0, 0.0, 0.0]])
-        elif case == "hole":
-            FibonacciGrid(_holed(), {"age": age(_holed())}, {"age": "Myr"})
+        elif case == "cap":
+            FibonacciGrid(_cap(), {"age": age(_cap())}, {"age": "Myr"})

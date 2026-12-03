@@ -42,10 +42,28 @@ def smooth_field(xyz):
     return x * y + z**2 + np.sin(3 * z)
 
 
+def graded_density():
+    """Fibonacci points whose density changes smoothly with latitude (about 3 times)."""
+    p = fibonacci_offset(4000)
+    z = p[:, 2]
+    zz = np.sign(z) * np.abs(z) ** 0.6
+    scale = np.sqrt(1 - zz**2) / np.sqrt(np.maximum(1 - z**2, 1e-300))
+    return np.column_stack([p[:, :2] * scale[:, np.newaxis], zz])
+
+
+def refined_cap():
+    """1,000 Fibonacci points with a 20-degree cap refined by a factor of about 6 in spacing."""
+    coarse, dense = fibonacci_offset(1000), fibonacci_offset(40000)
+    cos20 = np.cos(np.radians(20))
+    return np.vstack([coarse[coarse[:, 2] <= cos20], dense[dense[:, 2] > cos20]])
+
+
 POINT_SETS = {
     "fibonacci_sphere": lambda: fibonacci_sphere(2000),
     "fibonacci_offset": lambda: fibonacci_offset(2000),
     "latlon_grid": lambda: latlon_grid(4.0),
+    "graded_density": graded_density,
+    "refined_cap": refined_cap,
 }
 
 
@@ -114,17 +132,11 @@ def _cap():
     return nodes[nodes[:, 2] > np.cos(np.radians(30))]
 
 
-def _hole():
-    nodes = fibonacci_sphere(2000)
-    return nodes[nodes[:, 2] < np.cos(np.radians(40))]
-
-
 @pytest.mark.parametrize("points, error", [
     (_cap, NotGlobalError),
-    (_hole, NotGlobalError),
     (lambda: latlon_grid(4.0, repeat_poles=True), RepeatedDirectionsError),
     (lambda: np.vstack([fibonacci_offset(500), 2 * fibonacci_offset(500)[:5]]), RepeatedDirectionsError),
-], ids=["cap_30_degrees", "hole_40_degrees", "repeated_poles", "repeated_points"])
+], ids=["cap_30_degrees", "repeated_poles", "repeated_points"])
 def test_refused_point_sets(points, error):
     with pytest.raises(error):
         SphericalLinearInterpolator(points())

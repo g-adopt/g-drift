@@ -17,6 +17,7 @@ range, geodetic latitude) is done by the scripts that write the files.
 
 import numpy as np
 
+from .constants import R_earth
 from .io import read_dataset_file, attribute_str
 from .spherical_interpolation import SphericalLinearInterpolator
 from .utility import enlist, lonlat_to_unit
@@ -27,9 +28,11 @@ class FibonacciGrid:
 
     Any point set that `SphericalLinearInterpolator` accepts works, for
     example Fibonacci points or a latitude-longitude grid with one point at
-    each pole. The points must cover the whole sphere with a density that
-    does not vary much. A region without data is given as NaN values at
-    global points, not as missing points.
+    each pole, and the density of the points can vary. A region without data
+    must be given as NaN values on points that cover the sphere, not as
+    missing points. The points are not checked for holes: a query inside a
+    hole of less than 60 degrees gets values interpolated across the hole,
+    unless `max_distance` is set.
 
     Parameters
     ----------
@@ -41,6 +44,11 @@ class FibonacciGrid:
         The units of each quantity in `fields`.
     metadata : dict, optional
         Attributes of the file (for example the citation).
+    max_distance : float, optional
+        Distance limit in metres, as `default_max_distance` of
+        `EarthModel3D`. A query whose nearest vertex of its triangle is
+        farther than this (great-circle distance at `R_earth`) gets NaN.
+        Default None, no limit.
 
     Raises
     ------
@@ -49,7 +57,7 @@ class FibonacciGrid:
         not cover the whole sphere.
     """
 
-    def __init__(self, coordinates, fields, units, metadata=None):
+    def __init__(self, coordinates, fields, units, metadata=None, max_distance=None):
         coordinates = np.asarray(coordinates, dtype=float)
         if coordinates.ndim != 2 or coordinates.shape[1] != 3:
             raise ValueError(f"coordinates must have shape (N, 3), not {coordinates.shape}")
@@ -70,15 +78,18 @@ class FibonacciGrid:
 
         self._interpolator = SphericalLinearInterpolator(coordinates)
         self.metadata = dict(metadata or {})
+        self.max_distance = max_distance
 
     @classmethod
-    def from_file(cls, path):
+    def from_file(cls, path, max_distance=None):
         """Read and check a "fibonacci_grid" HDF5 file.
 
         Parameters
         ----------
         path : str or Path
             Local HDF5 file with the layout described in the module docstring.
+        max_distance : float, optional
+            Distance limit in metres; see the class docstring.
 
         Returns
         -------
@@ -99,7 +110,7 @@ class FibonacciGrid:
             if "units" not in attributes[label]:
                 raise ValueError(f"{path}: the array '{label}' has no attribute 'units'")
             units[label] = attribute_str(attributes[label]["units"])
-        return cls(dataset["coordinates"], fields, units, metadata=metadata)
+        return cls(dataset["coordinates"], fields, units, metadata=metadata, max_distance=max_distance)
 
     @property
     def coordinates(self):
@@ -148,14 +159,22 @@ class FibonacciGrid:
         ndarray
             Shape (M,) for one label and (M, n_labels) for a list, with
             dimensions of length one removed (as `EarthModel3D.at`). A value
-            is NaN if the value at one of the three vertices of its triangle
-            is NaN.
+            is NaN if a vertex of its triangle with a nonzero weight has the
+            value NaN, or if all three vertices are farther than
+            `max_distance`.
         """
         labels = enlist(label)
         self._check_labels(labels)
-        vertices, weights = self._interpolator.locate(np.atleast_2d(xyz))
+        xyz = np.atleast_2d(xyz)
+        vertices, weights = self._interpolator.locate(xyz)
         values = np.column_stack([self._fields[lbl] for lbl in labels])
-        return np.squeeze(self._interpolator.interpolate(values, vertices, weights))
+        result = self._interpolator.interpolate(values, vertices, weights)
+        if self.max_distance is not None:
+            chord = self._interpolator.nearest_vertex_chord(xyz, vertices)
+            # Great-circle distance at R_earth from the chord on the unit sphere
+            far = 2.0 * np.arcsin(np.clip(chord / 2.0, 0.0, 1.0)) * R_earth > self.max_distance
+            result[far] = np.nan
+        return np.squeeze(result)
 
     def at_lonlat(self, label, lon, lat):
         """Interpolate at geocentric longitude and latitude in degrees.
