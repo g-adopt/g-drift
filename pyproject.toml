@@ -44,6 +44,7 @@ dev = [
     # S3 API. Downloading datasets does not need it.
     "boto3>=1.20",
     "pytest>=7.0",
+    "pytest-xdist>=3.0",
     "pytest-cov>=3.0",
     "black>=22.0",
     "flake8>=5.0",
@@ -99,7 +100,9 @@ testpaths = ["tests", "examples"]
 norecursedirs = ["ARCHIVE", ".git", "__pycache__", "*.egg-info"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
-addopts = "--import-mode=importlib"
+# The tests run in parallel. --dist loadfile keeps all tests of a file on one
+# worker, so the module-scope fixtures that run an example demo run once.
+addopts = "--import-mode=importlib -n auto --dist loadfile"
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "server: marks tests that require downloading from the remote S3 server",

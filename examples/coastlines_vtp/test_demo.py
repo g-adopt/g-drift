@@ -15,10 +15,13 @@ mapbox_earcut) are not installed.
 
 import os
 import pickle
+import tempfile
 import urllib.request
 from pathlib import Path
 
 import pytest
+
+from gdrift.io import _download_lock
 
 pytest.importorskip("pygplates")
 pytest.importorskip("pyvista")
@@ -40,9 +43,21 @@ DEFAULT_GPLATES_ROOT = Path(
 
 
 def _download(url, destination):
+    """Download `url` to `destination`, safe when several test workers ask at once.
+
+    Every pytest-xdist worker imports this module, so they can all find the
+    file missing. The lock of `gdrift.io` makes one worker download while the
+    others wait, and the file is written under a temporary name and renamed,
+    so no worker reads a partial file.
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(url) as resp, open(destination, "wb") as out:
-        out.write(resp.read())
+    with _download_lock(destination):
+        if destination.exists():
+            return
+        with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=destination.name, delete=False) as out:
+            with urllib.request.urlopen(url) as resp:
+                out.write(resp.read())
+        os.replace(out.name, destination)
 
 
 def _resolve_data_file(env_var, filename):

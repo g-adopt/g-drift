@@ -73,12 +73,23 @@ AVAILABLE_SEISMIC_MODELS = [
 
 
 class SeismicModel(EarthModel3D):
+    """A seismic tomography model of the dataset registry.
+
+    Most files store the model as layers of equal radius with the same
+    points in each layer. `at` interpolates these linearly in the spherical
+    triangles of a layer and then linearly in radius, and refuses a
+    `kernel` argument for them. `default_kernel` applies only to files that
+    are not layered. All registered layered files cover the whole sphere;
+    regional models are stored as NaN outside their region. For layered
+    data that the triangulation refuses, see `EarthModel3D.at`.
+    """
     # Hard coding minimum distance, below which we do not interpolate
     minimum_distance = 1e-3
     # Hard coding maximum distance beyond which we don't have access to data
     maximum_distance = 200e3
     # Default interpolation kernel — Wendland C2 compact support avoids
     # contamination from distant neighbors in coarse/irregular grids.
+    # Layered files do not use it (see the class docstring).
     default_kernel = "wendland"
 
     def __init__(self, model_name, nearest_neighbours: int = 8, default_max_distance: float = 200e3, labels=[]):
