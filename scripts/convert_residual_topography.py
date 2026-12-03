@@ -61,6 +61,10 @@ latitude, residual depth (km), and two error columns (km).
 
 Dunn et al. (2026), dataset points_residualtopography_Dunn2026_southern_ocean
 ----------------------------------------------------------------------------
+Not in the manifest. At 1,301 bins that Holdt et al. (2022) also have, 893
+of 1,220 triangles carry the opposite bound type, while the values agree in
+sign. Add the dataset after the authors confirm the meaning of i and t.
+
 File: ResidualDepths_SouthernOcean.csv of the Zenodo record
 doi:10.5281/zenodo.17234276 (licence CC BY 4.0, md5
 5fd0b0a2e2bd280662abb1ef9826c91f as listed by Zenodo). 2,104 points south of

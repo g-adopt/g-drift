@@ -2099,31 +2099,6 @@
       "metadata_source": "web_search",
       "metadata_complete": true,
       "etag": null
-    },
-    {
-      "name": "points_residualtopography_Dunn2026_southern_ocean",
-      "filename": "33d00964486c3c2b7fa8b227e495e8f7060057c6b5cf7dcc223bdf489b091993.h5",
-      "type": "RESIDUAL_TOPOGRAPHY",
-      "utility": "POINT_OBSERVATIONS",
-      "layout": "points",
-      "source": "Dunn, A. C. A., et al. 'Mantle dynamic topography of the fringing oceanic basins of Antarctica.' Journal of Geophysical Research: Solid Earth 131.4 (2026): e2025JB033101.",
-      "doi": "10.1029/2025JB033101",
-      "year": 2026,
-      "description": "Southern Ocean residual depths of Dunn et al. (2026): 2,104 measurements south of 50S averaged in 1-degree bins, with the measurements of Holdt et al. (2022) south of 50S recomputed, from ResidualDepths_SouthernOcean.csv of Zenodo doi:10.5281/zenodo.17234276 (licence CC BY 4.0). Water-loaded, relative to the geoid and to the plate model of Holdt et al. (2025), so the datum differs from Holdt et al. (2022). kind from Plotting_Symbol: crust_corrected (c, 142), upper_limit (i, 982) and lower_limit (t, 980), from the Zenodo description and Fig. 8 of the paper. Triangles have the sediment correction, and those within 500 km of a crustal constraint also an interpolated crustal correction (Fig. 8). lower and upper are the smaller and the larger of the Minimum and Maximum columns, which are in either order in the source and whose meaning the source does not state (not a 1-sigma error); they equal the value in 227 rows and are NaN in 1 row where they do not bracket the value. Extra column age (Ma). Converted from km to m; coordinates as published.",
-      "author": "Dunn, A. C. A., White, N. J., Larter, R., Slay, P. L., & Holdt, M. C.",
-      "fields": [
-        "lon",
-        "lat",
-        "value",
-        "lower",
-        "upper",
-        "kind",
-        "age"
-      ],
-      "sha256": "33d00964486c3c2b7fa8b227e495e8f7060057c6b5cf7dcc223bdf489b091993",
-      "metadata_source": "web_search",
-      "metadata_complete": true,
-      "etag": null
     }
   ]
 }

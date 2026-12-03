@@ -1,4 +1,4 @@
-"""Tests for the observed datasets: EGM2008 and the residual depths of Holdt et al. (2022) and Dunn et al. (2026).
+"""Tests for the observed datasets: EGM2008 and the residual depths of Holdt et al. (2022).
 
 Covers:
 - the .gfc parser and the checks of scripts/convert_icgem_gfc.py, on short
@@ -172,6 +172,12 @@ def test_released_egm2008():
     low, high = geoid.at(np.column_stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]))
     assert low < -90.0 and high > 70.0
 
+    # Observed minus hydrostatic, against Table 2 of Chambat et al. (2010):
+    # C20 -5.10(5)e-6 and C40 -0.446(10)e-6
+    obs = c.pad(4)
+    d = obs - gdrift.hydrostatic_figure("Chambat2010").coeffs.change_ref(gm=obs.gm, r0=obs.r0, lmax=4)
+    assert abs(d.coeffs[0, 2, 0] + 5.10e-6) < 0.05e-6 and abs(d.coeffs[0, 4, 0] + 0.446e-6) < 0.010e-6
+
     with h5py.File(fetch_dataset(name)) as f:
         attrs = dict(f.attrs)
     assert attrs["source_sha256"] == model["source_sha256"] and attrs["max_degree_source"] == 2190
@@ -187,13 +193,6 @@ RESIDUAL = {
               (1312, -18.4, 69.979, 1082.0, 797.0, 1367.0, 1),     # first line of the down triangles
               (5776, -3.69, 69.752, 758.0, 535.0, 981.0, 2)],      # first line of the up triangles
         extra={}, datum="Eq. 1"),
-    "Dunn2026": dict(
-        counts={"crust_corrected": 142, "upper_limit": 982, "lower_limit": 980},
-        # Row 42: Maximum (642.488 m) is below Minimum (1007.01 m) in the source
-        rows=[(0, -158.1802826, -72.62088013, 392.115, 326.758, 457.471, 1),
-              (42, -132.0, -71.71159363, 794.255, 642.488, 1007.01, 1),
-              (196, -104.8084946, -68.84645081, -29.0396, np.nan, np.nan, 2)],
-        extra={"age": (0, 65.60004425)}, datum="Holdt et al. (2025"),
 }
 
 

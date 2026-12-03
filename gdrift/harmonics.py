@@ -24,7 +24,19 @@ from .io import read_dataset_file, attribute_str
 # if the source does not give it), the GM in m^3/s^2 and the reference radius
 # r0 in m that the J coefficients are scaled with, the citation and the DOI.
 # An entry is added only if all these values are confirmed from the source.
-HYDROSTATIC_FIGURES = {}
+HYDROSTATIC_FIGURES = {
+    # Table 1 of the paper: second-order hydrostatic J2 and J4, "scaled with GM
+    # given in this table and a = 6 378 137 m" (GM without the atmosphere).
+    "Chambat2010": {
+        "J2": 1.0712e-3,
+        "J4": -2.96e-6,
+        "GM": 3.986000979e14,
+        "r0": 6378137.0,
+        "citation": "Chambat, F., Ricard, Y., and Valette, B. (2010). Flattening of the Earth: further "
+                    "from hydrostaticity than previously estimated. Geophys. J. Int. 183, 727-732",
+        "doi": "10.1111/j.1365-246X.2010.04771.x",
+    },
+}
 
 
 def _import_pyshtools():
