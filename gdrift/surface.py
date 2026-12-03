@@ -186,4 +186,3 @@ class FibonacciGrid:
 
     def __repr__(self):
         return f"FibonacciGrid({len(self.coordinates)} points, quantities: {', '.join(self.labels)})"
-
