@@ -2053,6 +2053,52 @@
       "metadata_source": "web_search",
       "metadata_complete": true,
       "etag": "01a4a79d324af8486038803b5239dd0e-35"
+    },
+    {
+      "name": "2d_gravity_EGM2008",
+      "filename": "215492e66cbca02d2c9f0e0e627bb10613a8137790e807dde235b32df84b8495.h5",
+      "type": "GRAVITY_MODEL",
+      "utility": "SPHERICAL_HARMONICS",
+      "layout": "spherical_harmonics",
+      "source": "Pavlis, N. K., et al. 'The development and evaluation of the Earth Gravitational Model 2008 (EGM2008).' Journal of Geophysical Research: Solid Earth 117.B4 (2012).",
+      "doi": "10.1029/2011JB008916",
+      "year": 2012,
+      "description": "Earth Gravitational Model 2008 (EGM2008) as fully normalised (4pi, no Condon-Shortley phase) dimensionless Stokes coefficients with their calibrated errors, from the ICGEM file EGM2008.gfc, truncated from degree 2190 to degree 360. GM = 3.986004415e+14 m^3/s^2, r0 = 6378136.3 m, tide system tide_free. The source has no degree-1 coefficients; they are stored as zero (geocentric frame). Licence: not stated by the source (ICGEM table and file header).",
+      "author": "Pavlis, N. K., Holmes, S. A., Kenyon, S. C., & Factor, J. K.",
+      "fields": [
+        "C",
+        "S",
+        "sigma_C",
+        "sigma_S"
+      ],
+      "sha256": "215492e66cbca02d2c9f0e0e627bb10613a8137790e807dde235b32df84b8495",
+      "metadata_source": "web_search",
+      "metadata_complete": true,
+      "etag": "9d227d733d205ff3b003997c719dbaff"
+    },
+    {
+      "name": "points_residualtopography_Holdt2022_oceanic",
+      "filename": "79587531e59da6da8d02abba27c004874f738d70070a95adf9ace5908dcdad7e.h5",
+      "type": "RESIDUAL_TOPOGRAPHY",
+      "utility": "POINT_OBSERVATIONS",
+      "layout": "points",
+      "source": "Holdt, M. C., et al. 'Densely sampled global dynamic topographic observations and their significance.' Journal of Geophysical Research: Solid Earth 127.7 (2022): e2022JB024391.",
+      "doi": "10.1029/2022JB024391",
+      "year": 2022,
+      "description": "Oceanic residual depths of Holdt et al. (2022): all 10,874 measurements averaged in 1-degree bins, from the three oceanic files of Mendeley Data doi:10.17632/f79bw527cg.1 (licence CC BY 4.0). Water-loaded, relative to the geoid and to the optimal plate model of the paper; positive values are shallower than the plate model. kind: crust_corrected (circles, 1,312; sediment and crustal corrections), upper_limit (downward triangles, 4,464; sediment correction only, crust deemed thicker than average) and lower_limit (upward triangles, 5,098; crust deemed thinner than average), from Fig. 12 of the paper and Tables D.1 to D.3 of the thesis of M. C. Holdt (doi:10.17863/CAM.89338). lower and upper are the value minus and plus its 1-sigma error. Two down triangles far below the rest are kept as published: -7,576 m at 28.1E 33.1N (eastern Mediterranean) and -5,856 m at 161.7W 53.4N (Aleutian trench). Converted from km to m; coordinates as published.",
+      "author": "Holdt, M. C., White, N. J., Stephenson, S. N., & Conway-Jones, B. W.",
+      "fields": [
+        "lon",
+        "lat",
+        "value",
+        "lower",
+        "upper",
+        "kind"
+      ],
+      "sha256": "79587531e59da6da8d02abba27c004874f738d70070a95adf9ace5908dcdad7e",
+      "metadata_source": "web_search",
+      "metadata_complete": true,
+      "etag": "df895d94994a6df9561eeedfe932f9b6"
     }
   ]
 }
