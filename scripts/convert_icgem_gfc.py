@@ -32,11 +32,15 @@ Conversion
 - Normalisation: ICGEM "fully_normalized" is the geodesy normalisation of
   the ICGEM formulas (Barthelmes, 2013, ICGEM STR09/02, eq. 108), stored as
   "4pi" with csphase = 1 (no Condon-Shortley phase), as pyshtools reads ICGEM
-  files. A check on 2026-12-03: the EGM2008 geoid to degree 360 minus the
-  WGS84 normal field has its minimum, -106.3 m, at 4.7N 78.8E (the Indian
-  Ocean geoid low) with csphase = 1, and at 258.8E with csphase = -1. A
-  missing "norm" keyword means "fully_normalized" (default of the ICGEM
-  format). The script refuses "unnormalized".
+  files. A missing "norm" keyword means "fully_normalized" (default of the
+  ICGEM format). The script refuses "unnormalized".
+- Header: the keywords are read only from the lines above "end_of_head"
+  and after "begin_of_head" if the file has one (without it, the header
+  starts at the top of the file, as the ICGEM format defines), and only from
+  lines whose first token is a keyword. EGM2008.gfc has no begin_of_head and
+  free text above the header; none of its lines starts with a keyword. A
+  keyword that appears twice is refused, so a line of free text that starts
+  with a keyword stops the conversion instead of being read.
 - sigma_C and sigma_S are the first two error columns of the file (the
   calibrated errors if the file has "calibrated_and_formal"). A file with
   errors "no" has no sigma arrays.
@@ -46,6 +50,9 @@ Conversion
   absent, and records this in the attribute "degree_1". If degree 1 is
   present, it must be zero.
 - Lines of time-variable models (gfct, trnd, asin, acos) are refused.
+- The arrays are written without compression, so that the sha256 of the
+  output does not depend on the zlib version (4 arrays of 361 x 361 float64,
+  about 4.2 MB).
 
 Checks
 ------
@@ -62,7 +69,7 @@ Usage
 
 With --write, the file is saved as gdrift/data-sia/<dataset name>.h5 and as
 gdrift/data/<sha256>.h5, and the manifest gets the entry of the dataset
-without an etag (docs/dataset-releases.md).
+with `etag: null` until the upload (docs/dataset-releases.md).
 """
 import argparse
 import sys
@@ -113,6 +120,29 @@ def _number(token):
     return float(token.replace("d", "e").replace("D", "E"))
 
 
+def _header(head):
+    """Return the header keywords of the token lists `head`, the lines above end_of_head.
+
+    Only lines whose first token is a keyword of HEADER_KEYS count. The
+    format makes all other lines comments (for example "url" and "key", and
+    the free text above the header of EGM2008.gfc).
+
+    Raises
+    ------
+    ValueError
+        If a keyword appears twice, for example because a line of free text
+        above the header starts with a keyword and the file has no
+        begin_of_head.
+    """
+    header = {}
+    for tokens in head:
+        if tokens[0] in HEADER_KEYS and len(tokens) > 1:
+            if tokens[0] in header:
+                raise ValueError(f"The header keyword {tokens[0]} appears twice")
+            header[tokens[0]] = tokens[1]
+    return header
+
+
 def parse_gfc(lines, lmax):
     """Read the header and the static coefficients up to degree `lmax` of a .gfc file.
 
@@ -140,20 +170,21 @@ def parse_gfc(lines, lmax):
         or a gfc line with m > l or too few columns.
     """
     lines = iter(lines)
-    header = {}
+    head = []
     for line in lines:
         tokens = line.split()
         if not tokens:
             continue
         if tokens[0] == "begin_of_head":
             # Lines before begin_of_head are comments
-            header = {}
+            head = []
         elif tokens[0] == "end_of_head":
             break
-        elif tokens[0] in HEADER_KEYS and len(tokens) > 1:
-            header[tokens[0]] = tokens[1]
+        else:
+            head.append(tokens)
     else:
         raise ValueError("The file has no end_of_head line")
+    header = _header(head)
 
     has_errors = header.get("errors", "no") != "no"
     names = ("C", "S", "sigma_C", "sigma_S") if has_errors else ("C", "S")
@@ -259,11 +290,10 @@ def file_attributes(model, header, degree_1_absent, lmax):
 
 
 def write_file(path, coeffs, attrs):
-    """Write the arrays and attributes of a "spherical_harmonics" file."""
-    compression = {"compression": "gzip", "compression_opts": 4, "shuffle": True}
+    """Write the arrays (uncompressed, see "Conversion") and attributes of a "spherical_harmonics" file."""
     with h5py.File(path, "w") as f:
         for name, values in coeffs.items():
-            f.create_dataset(name, data=values, **compression)
+            f.create_dataset(name, data=values)
         for key, value in attrs.items():
             f.attrs[key] = value
 
@@ -283,8 +313,8 @@ def description(model, header, degree_1_absent, lmax):
     return text + f"Licence: {model['licence']}."
 
 
-def manifest_entry(model, header, degree_1_absent, lmax, sha):
-    """Return the manifest entry of the output file (without etag, set at the upload)."""
+def manifest_entry(model, header, degree_1_absent, lmax, fields, sha):
+    """Return the manifest entry of the output file, with the arrays `fields` and `etag: None` until the upload."""
     return {
         "name": model["dataset_name"],
         "filename": f"{sha}.h5",
@@ -296,10 +326,11 @@ def manifest_entry(model, header, degree_1_absent, lmax, sha):
         "year": model["year"],
         "description": description(model, header, degree_1_absent, lmax),
         "author": model["author"],
-        "fields": ["C", "S", "sigma_C", "sigma_S"],
+        "fields": list(fields),
         "sha256": sha,
         "metadata_source": "web_search",
         "metadata_complete": True,
+        "etag": None,
     }
 
 
@@ -316,7 +347,7 @@ def convert(model, source, out):
     write_file(out, coeffs, file_attributes(model, header, degree_1_absent, lmax))
     sha = release.sha256_hex(out)
     print(f"Output: {out.stat().st_size / 1e6:.2f} MB, sha256 {sha}")
-    return manifest_entry(model, header, degree_1_absent, lmax, sha)
+    return manifest_entry(model, header, degree_1_absent, lmax, coeffs, sha)
 
 
 def main():

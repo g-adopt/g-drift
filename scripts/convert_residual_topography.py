@@ -8,15 +8,19 @@ script refuses a file with another sha256.
 
 Both sources give 1-degree bins of water-loaded residual depth in km.
 The script stores value, lower and upper in m (multiplied by 1000), and
-`lower` and `upper` as absolute values, not errors. The kinds are the same
-in both datasets:
+`lower` and `upper` as absolute values, not errors. What `lower` and
+`upper` mean differs between the sources; the file attribute
+"bounds_meaning" states it. The kind codes are the same in both datasets:
 
 - 0 "crust_corrected": sediment and crustal corrections applied (circles),
-- 1 "upper_limit": sediment correction only; the residual depth is an upper
-  limit, because the crust is deemed thicker than average (downward-pointing
+- 1 "upper_limit": the residual depth is an upper limit (downward-pointing
   triangles),
-- 2 "lower_limit": sediment correction only; a lower limit, because the
-  crust is deemed thinner than average (upward-pointing triangles).
+- 2 "lower_limit": the residual depth is a lower limit (upward-pointing
+  triangles).
+
+In Holdt et al. (2022) the triangles have the sediment correction only. In
+Dunn et al. (2026) some triangles also have a crustal correction (see the
+Dunn section).
 
 The longitudes and latitudes are stored as published. Neither source states
 whether the latitudes are geodetic or geocentric; the difference is at most
@@ -41,6 +45,9 @@ latitude, residual depth (km), and two error columns (km).
   "Minimum residual depth measurements (upwards pointing triangles) ... crust
   is deemed to be thinner than average". So down_triangles is kind 1
   (upper_limit) and up_triangles is kind 2 (lower_limit).
+- Outliers. Two down triangles are far below the rest and are kept as
+  published: -7.576 km at 28.103E 33.138N (eastern Mediterranean) and
+  -5.856 km at 161.683W 53.367N (Aleutian trench).
 - Error columns. The thesis tables give one column "Error, km" per point.
   The Mendeley files give it as two columns, minus and plus the error
   (column 4 <= 0 <= column 5, |column 4 + column 5| <= 0.002 km, rounding).
@@ -67,8 +74,12 @@ Maximum_Residual_Depth_(km), Minimum_Residual_Depth_(km), Plotting_Symbol.
   instances where only a sediment correction has been applied". Dunn et al.
   (2026), Fig. 8: "downward/upward pointing triangles = measurements that are
   upper/lower limits". i (inverted triangle in GMT) is kind 1, t is kind 2,
-  c is kind 0.
-- lower and upper. In 1,321 rows Maximum_Residual_Depth is smaller than
+  c is kind 0. Fig. 8 also states that "Triangles within 500 km of crustal
+  constraint have had crustal correction applied (Figure 5) but are still
+  represented by triangles due to inherent uncertainty in regional
+  correction", so a Dunn triangle is not always sediment-corrected only.
+- lower and upper. The source does not state what the Minimum and Maximum
+  columns mean (they are not described as a 1-sigma error). In 1,321 rows Maximum_Residual_Depth is smaller than
   Minimum_Residual_Depth (all 142 c rows). lower and upper are the smaller
   and the larger of the two columns. In 227 rows (i and t) both columns equal
   the value; they are kept. In one row (data row 197 of the file, 104.81W,
@@ -91,7 +102,7 @@ Usage
 
 With --write, the file is saved as gdrift/data-sia/<dataset name>.h5 and as
 gdrift/data/<sha256>.h5, and the manifest gets the entry of the dataset
-without an etag (docs/dataset-releases.md).
+with `etag: null` until the upload (docs/dataset-releases.md).
 """
 import argparse
 import csv
@@ -144,6 +155,9 @@ SOURCES = {
                      "Geophysical Research: Solid Earth 127, e2022JB024391."),
         "source": ("Holdt, M. C., et al. 'Densely sampled global dynamic topographic observations and their "
                    "significance.' Journal of Geophysical Research: Solid Earth 127.7 (2022): e2022JB024391."),
+        "bounds_meaning": ("lower and upper are the value minus and plus its published 1-sigma uncertainty "
+                           "(Holdt et al. 2022, Figs. 14 and 15; thesis of M. C. Holdt, doi:10.17863/CAM.89338, "
+                           "Tables D.1 to D.3, column 'Error')."),
         "datum": ("Residual depth zr = zw - zo + Cg (Holdt et al. 2022, Eq. 1): the water-loaded depth to "
                   "oceanic basement of the optimal plate model of Holdt et al. (2022, Section 3.3) minus the "
                   "observed water-loaded depth to basement, with the geoid correction of the geoid of Chambat "
@@ -169,12 +183,19 @@ SOURCES = {
                      "Research: Solid Earth 131, e2025JB033101."),
         "source": ("Dunn, A. C. A., et al. 'Mantle dynamic topography of the fringing oceanic basins of "
                    "Antarctica.' Journal of Geophysical Research: Solid Earth 131.4 (2026): e2025JB033101."),
+        "bounds_meaning": ("lower and upper are the published Minimum_Residual_Depth and Maximum_Residual_Depth "
+                           "columns, ordered (the two columns are in either order in the source). The source does "
+                           "not state what they mean; they are not stated to be a 1-sigma error. In 227 rows they "
+                           "equal the value (zero width). In one row they do not bracket the value and are NaN."),
         "datum": ("Water-loaded depth to oceanic basement relative to the geoid, subtracted from the revised "
                   "plate model of Holdt et al. (2025, doi:10.1029/2024JB029890) (Dunn et al. 2026, Fig. 4, Eq. 5 "
                   "and Section 2.3), with the method of Holdt et al. (2022). The plate model differs from that "
                   "of Holdt et al. (2022)."),
     },
 }
+
+# The two deepest Holdt values (lon, lat, value in m), named in the description
+HOLDT_OUTLIERS = ((28.103, 33.138, -7576.0), (-161.683, 53.367, -5856.0))
 
 DUNN_SYMBOLS = {"c": 0, "i": 1, "t": 2}
 DUNN_COLUMNS = ("Longitude", "Latitude", "Age_(Ma)", "Residual_Depth_(km)", "Maximum_Residual_Depth_(km)",
@@ -271,6 +292,7 @@ def file_attributes(key):
         "loading": "water",
         "datum": src["datum"],
         "units": "m",
+        "bounds_meaning": src["bounds_meaning"],
         "bin_size": "1 degree (values averaged in 1-degree bins by the authors)",
         "citation": src["citation"],
         "doi": src["doi"],
@@ -304,6 +326,10 @@ def description(key, columns):
     src = SOURCES[key]
     counts = {name: int((columns["kind"] == k).sum()) for k, name in KIND_NAMES.items()}
     if key == "Holdt2022":
+        deepest = np.argsort(columns["value"])[:len(HOLDT_OUTLIERS)]
+        found = [(columns["lon"][i], columns["lat"][i], columns["value"][i]) for i in deepest]
+        if not np.allclose(found, HOLDT_OUTLIERS) or not np.all(columns["kind"][deepest] == 1):
+            raise ValueError(f"The deepest values {found} are not HOLDT_OUTLIERS")
         return (
             f"Oceanic residual depths of Holdt et al. (2022): all {len(columns['kind']):,} measurements averaged "
             f"in 1-degree bins, from the three oceanic files of Mendeley Data doi:{src['data_doi']} (licence "
@@ -314,6 +340,8 @@ def description(key, columns):
             f"lower_limit (upward triangles, {counts['lower_limit']:,}; crust deemed thinner than average), "
             "from Fig. 12 of the paper and Tables D.1 to D.3 of the thesis of M. C. Holdt "
             "(doi:10.17863/CAM.89338). lower and upper are the value minus and plus its 1-sigma error. "
+            "Two down triangles far below the rest are kept as published: -7,576 m at 28.1E 33.1N (eastern "
+            "Mediterranean) and -5,856 m at 161.7W 53.4N (Aleutian trench). "
             "Converted from km to m; coordinates as published."
         )
     return (
@@ -323,8 +351,10 @@ def description(key, columns):
         "Water-loaded, relative to the geoid and to the plate model of Holdt et al. (2025), so the datum differs "
         f"from Holdt et al. (2022). kind from Plotting_Symbol: crust_corrected (c, {counts['crust_corrected']:,}), "
         f"upper_limit (i, {counts['upper_limit']:,}) and lower_limit (t, {counts['lower_limit']:,}), from the "
-        "Zenodo description and Fig. 8 of the paper. lower and upper are the smaller and the larger of the "
-        "Minimum and Maximum columns, which are in either order in the source; they equal the value in "
+        "Zenodo description and Fig. 8 of the paper. Triangles have the sediment correction, and those within "
+        "500 km of a crustal constraint also an interpolated crustal correction (Fig. 8). lower and upper are "
+        "the smaller and the larger of the Minimum and Maximum columns, which are in either order in the source "
+        "and whose meaning the source does not state (not a 1-sigma error); they equal the value in "
         f"{int((columns['lower'] == columns['upper']).sum())} rows and are NaN in "
         f"{int(np.isnan(columns['lower']).sum())} row where they do not bracket the value. Extra column age "
         "(Ma). Converted from km to m; coordinates as published."
@@ -332,7 +362,7 @@ def description(key, columns):
 
 
 def manifest_entry(key, columns, extra, sha):
-    """Return the manifest entry of the output file of source `key` (without etag, set at the upload)."""
+    """Return the manifest entry of the output file of source `key`, with `etag: None` until the upload."""
     src = SOURCES[key]
     return {
         "name": src["dataset_name"],
@@ -349,6 +379,7 @@ def manifest_entry(key, columns, extra, sha):
         "sha256": sha,
         "metadata_source": "web_search",
         "metadata_complete": True,
+        "etag": None,
     }
 
 
