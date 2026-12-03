@@ -76,3 +76,51 @@ def test_spline_profile_extrapolation_disabled():
     # Assert that querying out-of-range raises a ValueError
     with pytest.raises(ValueError, match="Depth .* is out of the valid range"):
         profile.at_depth(depth_outside_range)
+
+
+# ── RadialEarthModel.at ─────────────────────────────────────────────────────
+
+def _radial_model():
+    from gdrift.profile import RadialEarthModel
+    depth = np.array([0.0, 1000e3, 2000e3])
+    density = SplineProfile(depth=depth, value=np.array([3000.0, 4000.0, 5000.0]), name="density")
+    vs = SplineProfile(depth=depth[:2], value=np.array([4000.0, 6000.0]), name="vs")
+    return RadialEarthModel([density, vs])
+
+
+def _xyz_at_depth(depth):
+    from gdrift.constants import R_earth
+    direction = np.array([[0.6, 0.0, 0.8], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]])
+    return (R_earth - np.asarray(depth))[:, np.newaxis] * direction[:len(depth)]
+
+
+def test_radial_at_inside_the_range():
+    model = _radial_model()
+    xyz = _xyz_at_depth([0.0, 500e3, 1500e3])
+    np.testing.assert_allclose(model.at("density", xyz), [3000.0, 3500.0, 4500.0], rtol=1e-9)
+
+
+def test_radial_at_gives_nan_outside_the_range():
+    model = _radial_model()
+    xyz = _xyz_at_depth([-10e3, 500e3, 1500e3])
+    density = model.at("density", xyz)
+    assert np.isnan(density[0]) and np.all(np.isfinite(density[1:]))
+    vs = model.at("vs", xyz)
+    assert np.isnan(vs[0]) and np.isnan(vs[2])
+    np.testing.assert_allclose(vs[1], 5000.0, rtol=1e-9)
+
+
+def test_radial_at_list_of_labels():
+    model = _radial_model()
+    xyz = _xyz_at_depth([0.0, 500e3, 1500e3])
+    both = model.at(["density", "vs"], xyz)
+    assert both.shape == (3, 2)
+    np.testing.assert_allclose(both[:, 0], model.at("density", xyz))
+    np.testing.assert_allclose(both[:, 1], model.at("vs", xyz))
+
+
+def test_radial_at_honours_extrapolate():
+    from gdrift.profile import RadialEarthModel
+    profile = SplineProfile(depth=np.array([0.0, 1000e3]), value=np.array([1.0, 2.0]), name="p", extrapolate=True)
+    value = RadialEarthModel(profile).at("p", _xyz_at_depth([2000e3]))
+    np.testing.assert_allclose(value, 3.0, rtol=1e-9)

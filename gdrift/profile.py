@@ -304,6 +304,43 @@ class RadialEarthModel:
         """
         return self.get_profile(property_name).at_depth(depth)
 
+    def at(self, label: Union[str, List[str]], xyz) -> numpy.ndarray:
+        """Evaluate one or more profiles at Cartesian positions.
+
+        The depth of a point is ``R_earth - |xyz|``. A point outside the
+        depth range of a profile gets NaN instead of an exception, so that
+        mesh points slightly above the surface do not stop a run. A profile
+        built with ``extrapolate=True`` is evaluated at every depth.
+
+        Parameters
+        ----------
+        label : str or list of str
+            Profile name or names.
+        xyz : array_like, shape (M, 3)
+            Cartesian positions in metres.
+
+        Returns
+        -------
+        numpy.ndarray
+            Shape (M,) for one label and (M, n_labels) for a list, with
+            dimensions of length one removed (as `EarthModel3D.at`).
+        """
+        xyz = numpy.atleast_2d(numpy.asarray(xyz, dtype=float))
+        depth = R_earth - numpy.linalg.norm(xyz, axis=1)
+        results = []
+        for lbl in enlist(label):
+            profile = self.get_profile(lbl)
+            values = numpy.full(depth.shape, numpy.nan)
+            if getattr(profile, "extrapolate", False):
+                inside = numpy.ones(depth.shape, dtype=bool)
+            else:
+                dmin, dmax = profile.min_max_depth()
+                inside = (depth >= dmin) & (depth <= dmax)
+            if inside.any():
+                values[inside] = profile.at_depth(depth[inside])
+            results.append(values)
+        return numpy.squeeze(numpy.column_stack(results))
+
     def min_max_depth(self, property_name: str) -> tuple:
         """
         Retrieve the minimum and maximum depth for a specified property profile.

@@ -76,6 +76,9 @@ def test_dataset_entries_have_required_fields(datasets):
             "THERMODYNAMIC_MODEL",
             "TOMOGRAPHY_MODEL",
             "EARTH_MODEL_3D",
+            "GRAVITY_MODEL",
+            "SURFACE_FIELD",
+            "RESIDUAL_TOPOGRAPHY",
         ]
         assert dataset["type"] in valid_types, f"Invalid type for {dataset['name']}: {dataset['type']}"
 
