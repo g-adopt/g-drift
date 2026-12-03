@@ -46,18 +46,23 @@ r (1 - eps)^(2/3). To first order in eps the mesh radius is
 
 so the mean radius of each level surface is r. eps(r) is the flattening
 of the level surfaces of a hydrostatic Earth, from Clairaut's equation for
-the density of PREM, scaled to the WGS84 flattening at the surface. This is
-the default of the Salvus mesher (models_1D.py of salvus_mesh_lite
-integrates Clairaut's equation and scales it to ELLIPSOIDS["WGS84"]). eps
-is 1/298.26 at the surface, 1/317 at 670 km and 1/390.5 at the CMB. The
-evidence, from the data:
+the density of PREM, scaled to the WGS84 flattening at the surface. eps is
+1/298.26 at the surface, 1/317 at 670 km and 1/390.5 at the CMB.
+
+The free version of the Salvus mesher (salvus_mesh_lite) shows only the
+profile: `compute_ellipticity` in models_1D.py integrates Clairaut's
+equation and scales the result to ELLIPSOIDS["WGS84"]. Its
+`add_ellipticity`, which moves the mesh nodes, raises "not included in the
+free SalvusMesh version". The volume-preserving ellipsoid therefore rests
+only on the fit to the mesh nodes below. The evidence, from the data:
 
 - The mesh file stores, for each node, its Cartesian position and its
   radius in the 1-D model (`z_node_1D`, a fraction of 6371 km). In a
   sample of 2.16 million nodes at all latitudes, read from the file with
   HTTP range requests, the mesh radius differs from the ellipsoid above
   by at most 4 m rms and 20 m at a node, and from the first-order form by
-  up to 18 m rms and 30 m at a node.
+  up to 18 m rms and 30 m at a node. An independent sample of 64,800 nodes
+  differs from the ellipsoid by 0.7 to 4.6 m rms.
   The pole-to-equator difference of the mesh radius at r = 3480 km is
   8.8 km, as predicted. A hydrostatic surface flattening (1/299.95 for
   PREM) instead of WGS84 fits three times worse.
@@ -246,12 +251,15 @@ DESCRIPTION = (
     "RevealLO global full-waveform inversion model, an update of REVEAL with long-period minor- "
     "and major-arc surface waves and multi-orbit body waves (33 s), with the fields of REVEAL: "
     "vsv, vsh, vpv and density. From the 0.5 degree grid of the Zenodo record "
-    "(doi:10.5281/zenodo.23646069), 289 depths every 10 km from 0 to 2880 km. The grid depths "
-    "are 6371 km minus the radius in the ellipsoidal mesh of the model; each depth of the dataset "
-    "is the level surface of the mesh with mean radius 6371 km minus that depth (ellipticity from "
-    "Clairaut's equation for PREM, WGS84 flattening at the surface), so the core-mantle boundary "
-    "and the discontinuities are at one depth at all latitudes. The source has no vph and no eta, "
-    "so there is no vs or vp."
+    "(doi:10.5281/zenodo.23646069), 289 depths every 10 km from 0 to 2880 km. The source depths "
+    "are 6371 km minus the radius of each node in the ellipsoidal Salvus mesh of the model. The "
+    "converter maps each depth d to the level surface of the sphere of radius 6371 km - d "
+    "(flattening from Clairaut's equation for PREM, scaled to WGS84 at the surface), so the "
+    "core-mantle boundary and the discontinuities are at one depth at all latitudes. The top "
+    "layers are limited: at 0 km about 19% of the points equal the 10 km values (nodes outside the "
+    "mesh), and within 35 degrees of the equator the 0 km value comes from up to 7 km deeper, "
+    "because the grid stops at 6371 km radius. The source has no vph and no eta, so there is no "
+    "vs or vp."
 )
 
 
@@ -751,10 +759,11 @@ def file_attributes(n_depth):
         "source_sha256": SOURCE_SHA256,
         "note": (
             "The source depths are 6371 km minus the radius in the ellipsoidal mesh of the model. "
-            "The depth d of this file is the level surface of the mesh with mean radius "
-            "r = 6371 km - d, at the mesh radius r (1 - (2/3) eps(r) P2(sin(latitude))), with eps "
-            "from Clairaut's equation for PREM and the WGS84 flattening 1/298.257223563 at the "
-            f"surface. At the source depth {MAX_DEPTH_KM + 10:g} km the source is in the core for "
+            "The depth d of this file is the level surface of the sphere of radius r = 6371 km - d: "
+            "the ellipsoid of revolution with the same volume and the flattening eps(r), with "
+            "equatorial radius r (1 - eps)^(-1/3) and polar radius r (1 - eps)^(2/3) at geocentric "
+            "latitudes. eps is from Clairaut's equation for PREM, scaled to the WGS84 flattening "
+            f"1/298.257223563 at the surface. At the source depth {MAX_DEPTH_KM + 10:g} km the source is in the core for "
             f"|latitude| <= {CORE_LAT_MAX:g} degrees and in the mantle for |latitude| >= "
             f"{MANTLE_LAT_MIN:g} degrees; the level surface at {MAX_DEPTH_KM + 10:g} km uses core "
             f"values, so the depths below {MAX_DEPTH_KM:g} km are left out. Near the equator the "
@@ -807,8 +816,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, help=f"Local copy of {SOURCE_FILE}")
     parser.add_argument("--write", action="store_true", help="Write the files and update datasets.json")
-    parser.add_argument("--output", type=Path, help="Also save the output file here (no manifest change)")
+    parser.add_argument("--output", type=Path,
+                        help="Also save the output file here (no manifest change); the file must not exist")
     args = parser.parse_args()
+    # Checked before the conversion, which takes minutes and 15 GB of memory
+    if args.output:
+        if not args.output.parent.is_dir():
+            parser.error(f"--output: the directory {args.output.parent} does not exist")
+        if args.output.exists():
+            parser.error(f"--output: {args.output} exists; remove it or choose another name")
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)

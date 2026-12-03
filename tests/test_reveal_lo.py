@@ -304,6 +304,11 @@ def test_clairaut_ellipticity_of_prem():
     # Away from the centre, where the start of the integration leaves
     # changes below 1e-8
     assert np.all(np.diff(eps[r > 100e3]) >= 0.0)
+    # Pinned values of the profile, which the mesh nodes of RevealLO
+    # confirm (see "Ellipticity of the mesh" in the script): 1/eps at the
+    # CMB and at 670 km depth
+    assert 1.0 / np.interp(3480e3, r, eps) == pytest.approx(390.5, abs=0.5)
+    assert 1.0 / np.interp(5701e3, r, eps) == pytest.approx(316.9, abs=0.5)
     # The mesh CMB crosses the source depth 2890 km where the source shows it
     assert convert.CORE_LAT_MAX <= convert.predicted_core_latitude(r, eps) <= convert.MANTLE_LAT_MIN
 
