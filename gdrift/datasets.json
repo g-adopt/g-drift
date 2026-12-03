@@ -2074,7 +2074,7 @@
       "sha256": "215492e66cbca02d2c9f0e0e627bb10613a8137790e807dde235b32df84b8495",
       "metadata_source": "web_search",
       "metadata_complete": true,
-      "etag": null
+      "etag": "9d227d733d205ff3b003997c719dbaff"
     },
     {
       "name": "points_residualtopography_Holdt2022_oceanic",
@@ -2098,7 +2098,7 @@
       "sha256": "79587531e59da6da8d02abba27c004874f738d70070a95adf9ace5908dcdad7e",
       "metadata_source": "web_search",
       "metadata_complete": true,
-      "etag": null
+      "etag": "df895d94994a6df9561eeedfe932f9b6"
     }
   ]
 }
