@@ -1,4 +1,4 @@
-"""Tests for gdrift.SphericalHarmonics and gdrift.hydrostatic_figure."""
+"""Tests for gdrift.SphericalHarmonics, including its hydrostatic figures."""
 
 import sys
 
@@ -10,7 +10,7 @@ from scipy.special import factorial, lpmv
 pysh = pytest.importorskip("pyshtools")
 
 from gdrift import harmonics  # noqa: E402
-from gdrift.harmonics import SphericalHarmonics, hydrostatic_figure  # noqa: E402
+from gdrift.harmonics import SphericalHarmonics  # noqa: E402
 from gdrift.utility import lonlat_to_unit  # noqa: E402
 
 # Synthetic values for the tests, of the size of the Earth's.
@@ -118,8 +118,8 @@ def figure_table(monkeypatch):
     return table
 
 
-def test_hydrostatic_figure(figure_table):
-    fig = hydrostatic_figure("Test")
+def test_from_hydrostatic_figure(figure_table):
+    fig = SphericalHarmonics.from_hydrostatic_figure("Test")
     assert isinstance(fig.coeffs, pysh.SHGravCoeffs)
     assert fig.coeffs.gm == GM and fig.coeffs.r0 == R0 and fig.coeffs.lmax == 4
     c = fig.coeffs.coeffs.copy()
@@ -129,9 +129,9 @@ def test_hydrostatic_figure(figure_table):
     c[0, [0, 2, 4], 0] = 0
     assert not c.any()
     assert (fig.units, fig.tide_system, fig.citation) == ("1", None, "test, doi:10.0/x")
-    assert hydrostatic_figure("TestNoJ4").coeffs.lmax == 2
+    assert SphericalHarmonics.from_hydrostatic_figure("TestNoJ4").coeffs.lmax == 2
     with pytest.raises(ValueError, match="Unknown hydrostatic figure"):
-        hydrostatic_figure("NoSuchFigure")
+        SphericalHarmonics.from_hydrostatic_figure("NoSuchFigure")
 
 
 def test_correction_workflow(figure_table):
@@ -140,7 +140,7 @@ def test_correction_workflow(figure_table):
     c[0, 0, 0] = 1.0
     c[0, 2, 0] = C20
     obs = SphericalHarmonics(pysh.SHGravCoeffs.from_array(c, gm=GM, r0=R0), units="1")
-    hyd = hydrostatic_figure("TestNoJ4")
+    hyd = SphericalHarmonics.from_hydrostatic_figure("TestNoJ4")
 
     g = obs.coeffs.pad(20)
     d = g - hyd.coeffs.change_ref(gm=g.gm, r0=g.r0, lmax=20)
