@@ -8,6 +8,8 @@ but the infrastructure supports any 3D geophysical dataset.
 Key features:
 - KD-tree based nearest-neighbor search for fast spatial queries
 - Multiple interpolation kernels (IDW, Gaussian, Wendland, linear)
+- Data stored as layers of equal radius are interpolated linearly in the
+  spherical triangles of a layer and then linearly in radius
 - Coordinate system handling (geographic, Cartesian, normalized)
 - Support for multiple quantities per model (e.g., dVs, dVp, density)
 - Configurable search radii and neighbor counts
@@ -86,6 +88,7 @@ from typing import List, Union
 import numpy as np
 from scipy.spatial import cKDTree
 from .utility import enlist, interpolate_to_points, create_labeled_array
+from .spherical_interpolation import SphericalLinearInterpolator
 from .io import load_dataset
 from .datasetnames import DATASET_REGISTRY, DatasetType
 
@@ -232,6 +235,7 @@ class EarthModel3D(AbstractEarthModel):
         self._n_layers = None
         self._n_points_per_layer = None
         self._unit_tree = None
+        self._lateral_interpolator = None
         self._layer_radii_sorted = None
         self._layer_sort_idx = None
 
@@ -429,8 +433,14 @@ class EarthModel3D(AbstractEarthModel):
             self._n_points_per_layer = int(layer_sizes[0])
 
     def _ensure_layered_tree(self):
-        """Build the unit-sphere KD-tree and layer radii on first use."""
-        if self._unit_tree is not None:
+        """Build the lateral interpolator and the layer radii on first use.
+
+        The lateral step is linear interpolation in the spherical triangles of
+        the points of the first layer. If these points do not cover the whole
+        sphere (a regional model), the lateral step is inverse distance
+        weighting on a unit-sphere KD-tree instead.
+        """
+        if self._layer_radii_sorted is not None:
             return
 
         n = self._n_points_per_layer
@@ -441,22 +451,66 @@ class EarthModel3D(AbstractEarthModel):
             for i in range(self._n_layers)
         ])
 
+        first_layer = self.coordinates[:n]
+        try:
+            self._lateral_interpolator = SphericalLinearInterpolator(first_layer)
+        except ValueError:
+            norms = np.linalg.norm(first_layer, axis=1, keepdims=True)
+            self._unit_tree = cKDTree(first_layer / norms)
+
         self._layer_sort_idx = np.argsort(layer_radii)
         self._layer_radii_sorted = layer_radii[self._layer_sort_idx]
 
-        first_layer = self.coordinates[:n]
-        norms = np.linalg.norm(first_layer, axis=1, keepdims=True)
-        self._unit_tree = cKDTree(first_layer / norms)
+    def _uses_linear_triangles(self):
+        """Return True if `at` interpolates laterally in spherical triangles.
+
+        This is the case for layered data that cover the whole sphere. The
+        method detects the layers and builds the lateral interpolator if
+        this is not done yet.
+        """
+        if self.coordinates is None:
+            return False
+        self._detect_layer_structure()
+        if self._n_layers is None:
+            return False
+        self._ensure_layered_tree()
+        return self._lateral_interpolator is not None
+
+    def _lateral_weights(self, query_unit):
+        """Return the node indices, the weights and the chord distance to the nearest node.
+
+        The nodes are those of one layer, on the unit sphere. The index and
+        weight arrays have shape (M, k), with k = 3 for the triangles and
+        k = `nearest_neighbours` for inverse distance weighting.
+        """
+        if self._lateral_interpolator is not None:
+            vertices, weights = self._lateral_interpolator.locate(query_unit)
+            # The nearest of the three vertices stands in for the nearest node.
+            vertex_xyz = self._lateral_interpolator.nodes[vertices]
+            nearest = np.linalg.norm(vertex_xyz - query_unit[:, np.newaxis, :], axis=2).min(axis=1)
+            return vertices, weights, nearest
+
+        dists_2d, idx_2d = self._unit_tree.query(query_unit, k=self.nearest_neighbours)
+        # IDW weights (power = 2) for lateral interpolation
+        with np.errstate(divide="ignore", invalid="ignore"):
+            weights = 1.0 / (dists_2d ** 2)
+            weight_sum = np.sum(weights, axis=1, keepdims=True)
+            norm_weights = weights / weight_sum
+        close = dists_2d[:, 0] < 1e-10
+        norm_weights[close] = 0
+        norm_weights[close, 0] = 1.0
+        return idx_2d, norm_weights, dists_2d[:, 0]
 
     def _layered_at(self, label, coordinates, extrapolate=False):
-        """Interpolate using layer-aware two-step method.
+        """Interpolate in two steps: laterally within the layers, then in radius.
 
-        Step 1 — lateral: IDW (1/d²) on a unit-sphere KD-tree shared by
-        all layers, finding neighbours within each of the two bracketing
-        depth layers.
+        Step 1, lateral: linear interpolation in the spherical triangles of
+        the points of a layer. One search serves all layers and all labels.
+        For a regional model, inverse distance weighting (1/d²) on a
+        unit-sphere KD-tree instead.
 
-        Step 2 — radial: linear interpolation between the two layers
-        based on the query point's radius.
+        Step 2, radial: linear interpolation between the two bracketing
+        layers, based on the radius of the query point.
         """
         self._ensure_layered_tree()
 
@@ -468,9 +522,7 @@ class EarthModel3D(AbstractEarthModel):
         query_r = np.linalg.norm(coordinates, axis=1)
         query_unit = coordinates / query_r[:, np.newaxis]
 
-        # Lateral neighbours on the unit sphere
-        dists_2d, idx_2d = self._unit_tree.query(
-            query_unit, k=self.nearest_neighbours)
+        idx_2d, norm_weights, nearest_chord = self._lateral_weights(query_unit)
 
         # Bracketing depth layers (sorted ascending by radius)
         li_above = np.searchsorted(layer_radii, query_r)
@@ -485,15 +537,6 @@ class EarthModel3D(AbstractEarthModel):
         dr = r_above - r_below
         t = np.where(dr > 1.0, (query_r - r_below) / dr, 0.5)
         t = np.clip(t, 0, 1)
-
-        # IDW weights (power = 2) for lateral interpolation
-        with np.errstate(divide="ignore", invalid="ignore"):
-            weights = 1.0 / (dists_2d ** 2)
-            weight_sum = np.sum(weights, axis=1, keepdims=True)
-            norm_weights = weights / weight_sum
-        close = dists_2d[:, 0] < 1e-10
-        norm_weights[close] = 0
-        norm_weights[close, 0] = 1.0
 
         # Field offsets for the two bracketing layers
         offsets_below = (orig_below * n)[:, np.newaxis]
@@ -512,7 +555,7 @@ class EarthModel3D(AbstractEarthModel):
 
         # Out-of-range handling
         if not extrapolate:
-            lateral_dist = dists_2d[:, 0] * query_r
+            lateral_dist = nearest_chord * query_r
             radial_oor = (
                 (query_r < layer_radii[0] - self.default_max_distance)
                 | (query_r > layer_radii[-1] + self.default_max_distance)
@@ -528,7 +571,19 @@ class EarthModel3D(AbstractEarthModel):
 
     def at(self, label: Union[str, List[str]], coordinates: np.array, kernel=None, extrapolate=False, **kernel_params):
         """
-        Get the value of a quantity at specified coordinates using various interpolation kernels.
+        Get the value of a quantity at specified coordinates.
+
+        Data stored as layers of equal radius, with the same points in each
+        layer, are interpolated linearly in the spherical triangles of the
+        points of a layer and then linearly in radius. Other data are
+        interpolated with a kernel over the nearest neighbours in 3D. If the
+        points of a layer do not cover the whole sphere (a regional model),
+        the lateral step of layered data is inverse distance weighting
+        (1/d²) and `kernel` is not used.
+
+        `label` can be a list, because the neighbour search or the triangle
+        weights are the expensive part of a query. For a list, they are
+        computed once and used for all quantities.
 
         Parameters:
         -----------
@@ -537,8 +592,11 @@ class EarthModel3D(AbstractEarthModel):
         coordinates : np.ndarray
             Query coordinates (N x 3 array)
         kernel : str, optional
-            Interpolation kernel. If None, uses the class attribute
-            ``default_kernel`` (falls back to 'idw'). Options:
+            Interpolation kernel for data that are not layered. If None, uses
+            the class attribute ``default_kernel`` (falls back to 'idw').
+            Layered data that cover the whole sphere use linear interpolation
+            in triangles, and a `kernel` or kernel parameters raise a
+            ValueError for them. Options:
             - 'idw': Inverse distance weighting
             - 'gaussian': Gaussian kernel with adaptive or fixed bandwidth
             - 'idw_power': IDW with adjustable power parameter
@@ -547,7 +605,11 @@ class EarthModel3D(AbstractEarthModel):
         extrapolate : bool, optional
             If False (default), query points whose nearest data point is
             farther than ``default_max_distance`` return NaN.  If True,
-            the nearest neighbors are used regardless of distance.
+            the nearest neighbors are used regardless of distance. For
+            layered data, the lateral distance is that to the nearest of the
+            three vertices of the triangle (or to the nearest node, for a
+            regional model), and a radius more than ``default_max_distance``
+            outside the range of the layers also gives NaN.
         **kernel_params : dict
             Kernel-specific parameters:
             - For 'gaussian': sigma (bandwidth, auto-computed if not provided)
@@ -559,12 +621,24 @@ class EarthModel3D(AbstractEarthModel):
         --------
         np.ndarray
             Interpolated values at query coordinates
+
+        Raises:
+        -------
+        ValueError
+            If `kernel` or kernel parameters are given for layered data that
+            cover the whole sphere.
         """
         # checking if the quantity is available
         self.check_quantity(label)
 
         if self.coordinates is None:
             raise ValueError("Coordinates not set for the model")
+
+        if self._uses_linear_triangles() and (kernel is not None or kernel_params):
+            raise ValueError(
+                "This model is stored in layers, which are interpolated linearly in spherical "
+                "triangles and then in radius. The kernel arguments do not apply to it; "
+                "call at() without kernel and kernel parameters.")
 
         # On first call, try to detect layered structure
         self._detect_layer_structure()
