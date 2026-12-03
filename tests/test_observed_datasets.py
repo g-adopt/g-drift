@@ -175,7 +175,7 @@ def test_released_egm2008():
     # Observed minus hydrostatic, against Table 2 of Chambat et al. (2010):
     # C20 -5.10(5)e-6 and C40 -0.446(10)e-6
     obs = c.pad(4)
-    d = obs - gdrift.hydrostatic_figure("Chambat2010").coeffs.change_ref(gm=obs.gm, r0=obs.r0, lmax=4)
+    d = obs - gdrift.SphericalHarmonics.from_hydrostatic_figure("Chambat2010").coeffs.change_ref(gm=obs.gm, r0=obs.r0, lmax=4)
     assert abs(d.coeffs[0, 2, 0] + 5.10e-6) < 0.05e-6 and abs(d.coeffs[0, 4, 0] + 0.446e-6) < 0.010e-6
 
     with h5py.File(fetch_dataset(name)) as f:

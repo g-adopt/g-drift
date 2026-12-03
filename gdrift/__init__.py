@@ -46,7 +46,6 @@ Key Functions
 -------------
 load_dataset : Download and load datasets from remote storage
 load : Load a dataset with a `layout` (fields on the sphere, observations)
-hydrostatic_figure : Zonal coefficients of a hydrostatic figure of the Earth
 apply_anelastic_correction : Apply frequency-dependent velocity corrections
 regularise_thermodynamic_table : Smooth phase transitions in lookup tables
 compute_gravity : Radial gravity profile from density
@@ -96,7 +95,7 @@ from .utility import compute_gravity, compute_mass, compute_pressure, geodetic_t
 from .seismic import SeismicModel, AVAILABLE_SEISMIC_MODELS
 from .gplates import CoastlineVTKFile
 from .surface import FibonacciGrid
-from .harmonics import SphericalHarmonics, hydrostatic_figure
+from .harmonics import SphericalHarmonics
 from .observations import PointObservations
 from .loader import load
 
@@ -149,7 +148,6 @@ __all__ = [
     "CoastlineVTKFile",
     "FibonacciGrid",
     "SphericalHarmonics",
-    "hydrostatic_figure",
     "PointObservations",
     "load",
     "__version__",

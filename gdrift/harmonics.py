@@ -8,9 +8,10 @@ fields against each other; pyshtools refuses to combine gravity coefficients
 whose normalisation, phase, GM, r0 or lmax differ. Datasets with the layout
 "spherical_harmonics" load into this class through `gdrift.load`.
 
-`hydrostatic_figure` returns the zonal coefficients of a hydrostatic figure of
-the Earth from the table `HYDROSTATIC_FIGURES`. Removing it from an observed
-gravity field is user code; see the docstring of `hydrostatic_figure`.
+`SphericalHarmonics.from_hydrostatic_figure` builds the zonal coefficients of
+a hydrostatic figure of the Earth from the table `HYDROSTATIC_FIGURES`.
+Removing it from an observed gravity field is user code; see the docstring
+of `from_hydrostatic_figure`.
 
 pyshtools is an optional dependency (``pip install gdrift[sh]``). It is
 imported on first use.
@@ -171,6 +172,53 @@ class SphericalHarmonics:
         citation = attribute_str(attrs["citation"]) if "citation" in attrs else None
         return cls(sh, units=attribute_str(attrs["units"]), tide_system=tide_system, citation=citation)
 
+    @classmethod
+    def from_hydrostatic_figure(cls, name):
+        """Build the zonal gravity coefficients of a hydrostatic figure of the Earth.
+
+        The entry `name` of `HYDROSTATIC_FIGURES` gives J2, J4, GM and r0. The
+        4pi-normalised coefficients are C20 = -J2 / sqrt(5) and C40 = -J4 / 3.
+
+        To remove the figure from an observed field, bring it to the reference
+        of the observed coefficients first, and subtract with pyshtools::
+
+            obs = gdrift.load("2d_gravity_<model>").coeffs.pad(20)
+            hyd = gdrift.SphericalHarmonics.from_hydrostatic_figure(name).coeffs
+            nonhydrostatic = obs - hyd.change_ref(gm=obs.gm, r0=obs.r0, lmax=20)
+
+        Parameters
+        ----------
+        name : str
+            A key of `HYDROSTATIC_FIGURES`.
+
+        Returns
+        -------
+        SphericalHarmonics
+            A zonal `SHGravCoeffs` of degree 4 (degree 2 if J4 is None), with
+            C00 = 1, units "1" and no tide system.
+
+        Raises
+        ------
+        ValueError
+            If `name` is not in `HYDROSTATIC_FIGURES`.
+        """
+        if name not in HYDROSTATIC_FIGURES:
+            available = ", ".join(HYDROSTATIC_FIGURES) or "none"
+            raise ValueError(f"Unknown hydrostatic figure '{name}'. Available: {available}")
+        pysh = _import_pyshtools()
+        entry = HYDROSTATIC_FIGURES[name]
+        lmax = 2 if entry.get("J4") is None else 4
+        coeffs = np.zeros((2, lmax + 1, lmax + 1))
+        coeffs[0, 0, 0] = 1.0
+        coeffs[0, 2, 0] = -entry["J2"] / np.sqrt(5.0)
+        if lmax == 4:
+            coeffs[0, 4, 0] = -entry["J4"] / 3.0
+        sh = pysh.SHGravCoeffs.from_array(coeffs, gm=entry["GM"], r0=entry["r0"], normalization="4pi", csphase=1)
+        citation = entry.get("citation")
+        if entry.get("doi"):
+            citation = f"{citation}, doi:{entry['doi']}"
+        return cls(sh, units="1", tide_system=None, citation=citation)
+
     def at(self, xyz):
         """Evaluate the sum of the series at the directions of `xyz`.
 
@@ -204,50 +252,3 @@ class SphericalHarmonics:
     def __repr__(self):
         return (f"SphericalHarmonics({type(self.coeffs).__name__}, lmax={self.coeffs.lmax}, "
                 f"units={self.units!r}, tide_system={self.tide_system!r})")
-
-
-def hydrostatic_figure(name):
-    """Return the zonal gravity coefficients of a hydrostatic figure of the Earth.
-
-    The entry `name` of `HYDROSTATIC_FIGURES` gives J2, J4, GM and r0. The
-    4pi-normalised coefficients are C20 = -J2 / sqrt(5) and C40 = -J4 / 3.
-
-    To remove the figure from an observed field, bring it to the reference
-    of the observed coefficients first, and subtract with pyshtools::
-
-        obs = gdrift.load("2d_gravity_<model>").coeffs.pad(20)
-        hyd = gdrift.hydrostatic_figure(name).coeffs
-        nonhydrostatic = obs - hyd.change_ref(gm=obs.gm, r0=obs.r0, lmax=20)
-
-    Parameters
-    ----------
-    name : str
-        A key of `HYDROSTATIC_FIGURES`.
-
-    Returns
-    -------
-    SphericalHarmonics
-        A zonal `SHGravCoeffs` of degree 4 (degree 2 if J4 is None), with
-        C00 = 1, units "1" and no tide system.
-
-    Raises
-    ------
-    ValueError
-        If `name` is not in `HYDROSTATIC_FIGURES`.
-    """
-    if name not in HYDROSTATIC_FIGURES:
-        available = ", ".join(HYDROSTATIC_FIGURES) or "none"
-        raise ValueError(f"Unknown hydrostatic figure '{name}'. Available: {available}")
-    pysh = _import_pyshtools()
-    entry = HYDROSTATIC_FIGURES[name]
-    lmax = 2 if entry.get("J4") is None else 4
-    coeffs = np.zeros((2, lmax + 1, lmax + 1))
-    coeffs[0, 0, 0] = 1.0
-    coeffs[0, 2, 0] = -entry["J2"] / np.sqrt(5.0)
-    if lmax == 4:
-        coeffs[0, 4, 0] = -entry["J4"] / 3.0
-    sh = pysh.SHGravCoeffs.from_array(coeffs, gm=entry["GM"], r0=entry["r0"], normalization="4pi", csphase=1)
-    citation = entry.get("citation")
-    if entry.get("doi"):
-        citation = f"{citation}, doi:{entry['doi']}"
-    return SphericalHarmonics(sh, units="1", tide_system=None, citation=citation)
