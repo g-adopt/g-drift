@@ -83,6 +83,7 @@ def test_to_signed_longitude():
 # below MAX_DEPTH_KM (2880) exists, as in the 0 to 6370 km of the Zenodo file
 DEPTHS_KM = np.arange(0.0, 3000.0 + 1e-9, 10.0)
 KEPT = DEPTHS_KM[DEPTHS_KM <= convert.MAX_DEPTH_KM]
+SOURCE_KEPT = DEPTHS_KM[DEPTHS_KM <= convert.SOURCE_MAX_DEPTH_KM]
 # Offset of each synthetic field, in source units (m/s, kg/m^3), and the
 # factor of the lateral pattern
 OFFSETS = {"vsv": 4400.0, "vsh": 4600.0, "vpv": 8000.0, "rho": 3300.0}
@@ -150,7 +151,7 @@ def _pin(path, monkeypatch):
 
 
 def test_read_and_resample_synthetic_source(tmp_path, monkeypatch):
-    """The kept depths, the longitudes and every output field at the lattice points are right."""
+    """The kept depths, the longitudes and every output field on the level surfaces are right."""
     path = _write_source(tmp_path / "source.nc")
 
     with pytest.raises(RuntimeError, match="sha256"):
@@ -161,14 +162,16 @@ def test_read_and_resample_synthetic_source(tmp_path, monkeypatch):
     # The resampling, the checks and the writer are those of GLAD-M35 and
     # use its lattice size
     monkeypatch.setattr(convert.m35, "NUM_POINTS_PER_LAYER", n)
-    d, lat, lon, fields, core_layer_vsv = convert.read_source(path)
-    # The layers below 2880 km are left out, and the longitudes are reordered
-    np.testing.assert_array_equal(d, KEPT)
+    source_d, lat, lon, source_fields, core_layer_vsv = convert.read_source(path)
+    # The source layers below 2900 km are left out, and the longitudes are reordered
+    np.testing.assert_array_equal(source_d, SOURCE_KEPT)
     np.testing.assert_array_equal(lon, np.arange(-180.0, 180.0 + 1e-9, 10.0))
     assert core_layer_vsv.shape == (lat.size, 36)
     # Speeds in km/s, as m35.resample takes them; density unchanged
-    assert fields["vsv"].max() < 10.0 and fields["rho"].min() > 1000.0
+    assert source_fields["vsv"].max() < 10.0 and source_fields["rho"].min() > 1000.0
 
+    d, fields = convert.map_to_level_surfaces(source_d, lat, source_fields)
+    np.testing.assert_array_equal(d, KEPT)
     coordinates, out = convert.m35.resample(d, lat, lon, fields, output_fields=convert.OUTPUT_FIELDS)
     assert list(out) == list(convert.OUTPUT_FIELDS)
 
@@ -184,11 +187,20 @@ def test_read_and_resample_synthetic_source(tmp_path, monkeypatch):
     fib_lon = np.degrees(np.arctan2(unit[:, 1], unit[:, 0]))
     ok = np.abs(fib_lon) < 170.0
 
+    # Each output value is the source value at the source depth of its level
+    # surface, clipped at the first source depth
+    r_eps, eps = convert.clairaut_ellipticity()
+    eps_out = np.interp(R_earth - KEPT * 1e3, r_eps, eps)
+    source_depth = np.maximum(convert.mesh_depth(KEPT[:, None], fib_lat[None, :], eps_out[:, None]), 0.0)
     for name in OFFSETS:
-        # Output in m/s and kg/m^3, the units of the source
-        expected = np.stack([_expected(name, fib_lat, fib_lon, dk) for dk in KEPT])
+        # Output in m/s and kg/m^3, the units of the source. The source depth
+        # is interpolated linearly between the source rows 10 degrees apart,
+        # which differs from its value at the point by up to 0.2 km, and by
+        # up to 0.9 km at 0 km near 35 degrees, where the clipping starts.
+        # The field changes by 0.01 per km.
+        expected = _expected(name, fib_lat[None, :], fib_lon[None, :], source_depth)
         got = out[name].reshape(KEPT.size, n)
-        np.testing.assert_allclose(got[:, ok], expected[:, ok], rtol=1e-9, err_msg=name)
+        np.testing.assert_allclose(got[:, ok], expected[:, ok], rtol=0, atol=1e-2, err_msg=name)
 
     # The summary check passes, and the written file has float32 fields,
     # compression and the metadata of RevealLO
@@ -274,6 +286,67 @@ def test_report_copied_top_layers(capsys):
     assert "0 to 10 km are copies of the layer at 20 km" in lines[0]
     assert "no top layer is a copy" in lines[1]
     assert "0 to 10 km are copies of the layer at 20 km" in lines[2]
+
+
+# ── Depths on the level surfaces of the mesh ────────────────────────────────
+
+def test_clairaut_ellipticity_of_a_uniform_sphere_is_constant():
+    """In a sphere of uniform density every level surface has the surface ellipticity."""
+    r, eps = convert.clairaut_ellipticity(density=lambda radius: np.full_like(radius, 5000.0), n=500)
+    assert r[0] == 0.0 and r[-1] == R_earth
+    np.testing.assert_allclose(eps, convert.SURFACE_FLATTENING, rtol=1e-9)
+
+
+def test_clairaut_ellipticity_of_prem():
+    """The PREM ellipticity decreases with depth from the WGS84 flattening at the surface."""
+    r, eps = convert.clairaut_ellipticity()
+    assert eps[-1] == pytest.approx(convert.SURFACE_FLATTENING, rel=1e-12)
+    # Away from the centre, where the start of the integration leaves
+    # changes below 1e-8
+    assert np.all(np.diff(eps[r > 100e3]) >= 0.0)
+    # Pinned values of the profile, which the mesh nodes of RevealLO
+    # confirm (see "Ellipticity of the mesh" in the script): 1/eps at the
+    # CMB and at 670 km depth
+    assert 1.0 / np.interp(3480e3, r, eps) == pytest.approx(390.5, abs=0.5)
+    assert 1.0 / np.interp(5701e3, r, eps) == pytest.approx(316.9, abs=0.5)
+    # The mesh CMB crosses the source depth 2890 km where the source shows it
+    assert convert.CORE_LAT_MAX <= convert.predicted_core_latitude(r, eps) <= convert.MANTLE_LAT_MIN
+
+
+def test_level_surface_maps_to_one_depth():
+    """A field that is zero on the mesh level surface of mean radius 5711 km is zero at 660 km everywhere."""
+    r_eps, eps = convert.clairaut_ellipticity()
+    depth_km = np.arange(0.0, 1000.0 + 1e-9, 10.0)
+    lat = np.arange(-90.0, 90.0 + 1e-9, 10.0)
+    # Source depth of the level surface at each latitude: deeper at the
+    # poles than at the equator
+    surface = convert.mesh_depth(660.0, lat, np.interp(5711e3, r_eps, eps))
+    # The equatorial minus the polar radius is the flattening times the
+    # equatorial radius
+    assert surface[0] - surface[9] == pytest.approx(5711.0 * np.interp(5711e3, r_eps, eps), rel=1e-2)
+    assert surface[0] > 670.0 and surface[9] < 655.0
+    # Source field: source depth minus the depth of the level surface
+    values = (depth_km[:, None] - surface[None, :])[:, :, None] * np.ones((1, 1, 3))
+    out_depth = np.array([650.0, 660.0, 670.0])
+    k, w, above = convert.level_surface_weights(out_depth, depth_km, lat, r_eps, eps)
+    assert not above.any()
+    mapped = convert.to_level_surfaces(values, k, w)
+    np.testing.assert_allclose(mapped[1], 0.0, rtol=0, atol=1e-9)
+    # 10 km above and below, the field is near -10 and 10 km at every latitude
+    np.testing.assert_allclose(mapped[0], -10.0, rtol=0, atol=0.1)
+    np.testing.assert_allclose(mapped[2], 10.0, rtol=0, atol=0.1)
+
+
+def test_map_to_level_surfaces_refuses_a_core_value_on_a_level_surface(tmp_path, monkeypatch):
+    """A core value at 2890 km near a pole reaches the output layer at 2880 km and is refused."""
+    path = _write_source(tmp_path / "source.nc")
+    with h5py.File(path, "r+") as f:
+        k = int(np.flatnonzero(DEPTHS_KM == convert.MAX_DEPTH_KM + 10.0)[0])
+        f["VSV"][1, 5, k] = 100.0  # latitude -80
+    _pin(path, monkeypatch)
+    d, lat, _, fields, _ = convert.read_source(path)
+    with pytest.raises(AssertionError, match="uses a core value"):
+        convert.map_to_level_surfaces(d, lat, fields)
 
 
 def _assert_attributes(f, expected):
