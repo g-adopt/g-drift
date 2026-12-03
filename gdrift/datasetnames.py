@@ -199,6 +199,16 @@ class UtilityClass(Enum):
     POINT_OBSERVATIONS = "PointObservations"
 
 
+# File layouts of the datasets that load through `gdrift.load`, and the
+# utility class that each layout needs in the manifest. The value of the
+# utility class is the name of the gdrift class that reads the layout.
+LAYOUTS = {
+    "fibonacci_grid": UtilityClass.FIBONACCI_GRID,
+    "spherical_harmonics": UtilityClass.SPHERICAL_HARMONICS,
+    "points": UtilityClass.POINT_OBSERVATIONS,
+}
+
+
 @dataclass
 class Dataset:
     """
@@ -216,7 +226,7 @@ class Dataset:
         fields: Optional list of field names in the file
         regional: Optional flag for regional (not global) models
         layout: Optional file layout of a dataset that loads through
-            `gdrift.load` (a key of `gdrift.loader.LAYOUT_CLASSES`)
+            `gdrift.load` (a key of `LAYOUTS`)
         filename: File name on the server and in the cache. It is the SHA256
             of the file content plus ".h5", so each version of a dataset has
             its own file name.
@@ -244,8 +254,9 @@ class Dataset:
         Raises
         ------
         ValueError
-            If name or source is empty, source is "unknown", or year is
-            outside the range [1900, 2030].
+            If name or source is empty, source is "unknown", year is
+            outside the range [1900, 2030], or the layout is not a key of
+            `LAYOUTS` or does not match the utility class.
 
         Notes
         -----
@@ -261,6 +272,14 @@ class Dataset:
             raise ValueError("Dataset source cannot be 'unknown' - please provide proper citation")
         if self.year is not None and (self.year < 1900 or self.year > 2030):
             raise ValueError("Year must be between 1900 and 2030")
+        if self.layout is not None:
+            if self.layout not in LAYOUTS:
+                raise ValueError(
+                    f"Dataset {self.name}: unknown layout {self.layout!r}. Layouts: {', '.join(LAYOUTS)}")
+            if self.utility != LAYOUTS[self.layout]:
+                raise ValueError(
+                    f"Dataset {self.name}: layout {self.layout!r} needs the utility "
+                    f"{LAYOUTS[self.layout].name}, not {self.utility.name if self.utility else None}")
 
     def __str__(self) -> str:
         utility_str = self.utility.value if self.utility else "No utility class specified"

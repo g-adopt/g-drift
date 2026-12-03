@@ -19,24 +19,17 @@ import numpy as np
 
 from .io import read_dataset_file, attribute_str
 from .spherical_interpolation import SphericalLinearInterpolator
-from .utility import enlist
-
-
-def lonlat_to_unit(lon, lat):
-    """Return unit vectors (M, 3) for geocentric longitude and latitude in degrees.
-
-    `lon` and `lat` are broadcast against each other and flattened.
-    """
-    lon, lat = np.broadcast_arrays(np.radians(lon), np.radians(lat))
-    lon, lat = lon.ravel(), lat.ravel()
-    return np.column_stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
+from .utility import enlist, lonlat_to_unit
 
 
 class FibonacciGrid:
     """Quantities on the sphere at a global set of points, interpolated linearly in triangles.
 
-    The points need not be Fibonacci points, but they must cover the whole
-    sphere (see `SphericalLinearInterpolator`).
+    Any point set that `SphericalLinearInterpolator` accepts works, for
+    example Fibonacci points or a latitude-longitude grid with one point at
+    each pole. The points must cover the whole sphere with a density that
+    does not vary much. A region without data is given as NaN values at
+    global points, not as missing points.
 
     Parameters
     ----------

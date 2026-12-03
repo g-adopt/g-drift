@@ -57,7 +57,7 @@ class SphericalHarmonics:
 
     Attributes
     ----------
-    coeffs, units, tide_system, citation
+    units, tide_system, citation
         As given.
     """
 
@@ -65,10 +65,23 @@ class SphericalHarmonics:
         pysh = _import_pyshtools()
         if not isinstance(coeffs, (pysh.SHCoeffs, pysh.SHGravCoeffs)):
             raise TypeError(f"coeffs must be a pyshtools SHCoeffs or SHGravCoeffs, not {type(coeffs).__name__}")
-        self.coeffs = coeffs
+        self._coeffs = coeffs
+        if isinstance(coeffs, pysh.SHGravCoeffs):
+            # SHGravCoeffs.expand returns the gravity vector, not the sum. The
+            # SHCoeffs shares the array (copy=False), so a change of the
+            # coefficients in place also changes the series.
+            self._series = pysh.SHCoeffs.from_array(
+                coeffs.coeffs, normalization=coeffs.normalization, csphase=coeffs.csphase, copy=False)
+        else:
+            self._series = coeffs
         self.units = units
         self.tide_system = tide_system
         self.citation = citation
+
+    @property
+    def coeffs(self):
+        """The pyshtools coefficient object (read-only; build a new object for other coefficients)."""
+        return self._coeffs
 
     @classmethod
     def from_file(cls, path):
@@ -76,10 +89,11 @@ class SphericalHarmonics:
 
         The file holds the arrays "C" and "S" of shape (L+1, L+1), indexed
         [degree, order], and optionally "sigma_C" and "sigma_S" of the same
-        shape. File attributes: "normalisation" (only "4pi"), "csphase" (1
-        or -1, the pyshtools convention: -1 includes the Condon-Shortley
-        phase), "units", optionally "tide_system" and "citation", and "GM"
-        (m^3/s^2) and "r0" (m) together for a potential.
+        shape. The coefficients are kept exactly as stored, C00 included.
+        File attributes: "normalisation" (only "4pi"), "csphase" (the
+        integer 1 or -1, the pyshtools convention: -1 includes the
+        Condon-Shortley phase), "units", optionally "tide_system" and
+        "citation", and "GM" (m^3/s^2) and "r0" (m) together for a potential.
 
         Parameters
         ----------
@@ -124,32 +138,26 @@ class SphericalHarmonics:
         normalisation = attribute_str(attrs["normalisation"])
         if normalisation != "4pi":
             raise ValueError(f"{path}: normalisation '{normalisation}' is not supported; only '4pi' is")
-        csphase = int(attrs["csphase"])
-        if csphase not in (1, -1):
-            raise ValueError(f"{path}: csphase must be 1 or -1, not {csphase}")
+        csphase = attrs["csphase"]
+        if isinstance(csphase, (int, np.integer)) and not isinstance(csphase, bool) and csphase in (1, -1):
+            csphase = int(csphase)
+        else:
+            raise ValueError(f"{path}: csphase must be the integer 1 or -1, not {csphase!r}")
 
         has_ref = ["GM" in attrs, "r0" in attrs]
         if any(has_ref) and not all(has_ref):
             raise ValueError(f"{path}: GM and r0 must be given together")
         if all(has_ref):
+            # set_degree0=False keeps a stored C00 of 0 (pyshtools would set it to 1).
             sh = pysh.SHGravCoeffs.from_array(
                 coeffs, gm=float(attrs["GM"]), r0=float(attrs["r0"]), errors=errors,
-                normalization="4pi", csphase=csphase)
+                normalization="4pi", csphase=csphase, set_degree0=False)
         else:
             sh = pysh.SHCoeffs.from_array(coeffs, errors=errors, normalization="4pi", csphase=csphase)
 
         tide_system = attribute_str(attrs["tide_system"]) if "tide_system" in attrs else None
         citation = attribute_str(attrs["citation"]) if "citation" in attrs else None
         return cls(sh, units=attribute_str(attrs["units"]), tide_system=tide_system, citation=citation)
-
-    def _series(self):
-        """Return an SHCoeffs whose `expand` gives the sum of the series."""
-        pysh = _import_pyshtools()
-        if isinstance(self.coeffs, pysh.SHGravCoeffs):
-            # SHGravCoeffs.expand returns the gravity vector, not the sum.
-            return pysh.SHCoeffs.from_array(
-                self.coeffs.coeffs, normalization=self.coeffs.normalization, csphase=self.coeffs.csphase)
-        return self.coeffs
 
     def at(self, xyz):
         """Evaluate the sum of the series at the directions of `xyz`.
@@ -158,6 +166,12 @@ class SphericalHarmonics:
         geocentric latitude and longitude of each point. For a gravitational
         potential the result is the dimensionless sum, not the potential:
         there is no factor GM / r and no upward continuation.
+
+        pyshtools evaluates the series at each point separately, so the cost
+        grows with the number of points times the number of coefficients. At
+        degree 360, 2,000 points take about 2.4 s (pyshtools 4.14.1). For a
+        large number of points at high degree, expand on a grid with
+        pyshtools and interpolate.
 
         Parameters
         ----------
@@ -173,7 +187,7 @@ class SphericalHarmonics:
         r = np.linalg.norm(xyz, axis=1)
         lat = np.degrees(np.arcsin(xyz[:, 2] / r))
         lon = np.degrees(np.arctan2(xyz[:, 1], xyz[:, 0]))
-        return np.squeeze(np.asarray(self._series().expand(lat=lat, lon=lon)))
+        return np.squeeze(np.asarray(self._series.expand(lat=lat, lon=lon)))
 
     def __repr__(self):
         return (f"SphericalHarmonics({type(self.coeffs).__name__}, lmax={self.coeffs.lmax}, "

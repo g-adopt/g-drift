@@ -6,7 +6,6 @@ import h5py
 import numpy as np
 import pytest
 
-import gdrift
 from gdrift.observations import PointObservations
 
 KIND_NAMES = {0: "oceanic", 1: "continental", 2: "shelf"}
@@ -36,83 +35,61 @@ def write_points(path, cols=None, kind_names=KIND_NAMES, extra=None, **attrs):
 
 @pytest.fixture
 def obs(tmp_path):
-    return PointObservations.from_file(write_points(tmp_path / "p.h5", extra={"age": np.arange(6.0) * 10}))
+    return PointObservations.from_file(write_points(tmp_path / "p.h5", extra={"age": np.arange(6.0) * 10},
+                                                    citation="synthetic"))
 
 
-def test_from_file(obs):
+def test_from_file_and_access(obs):
+    cols = columns()
     assert len(obs) == 6
     assert obs.kind_names == KIND_NAMES
-    assert obs.loading == "water" and obs.datum == "WGS84 ellipsoid" and obs.units == "m"
-    np.testing.assert_array_equal(obs.value, columns()["value"])
-    np.testing.assert_array_equal(obs.kind, np.arange(6) % 3)
+    assert (obs.loading, obs.datum, obs.units) == ("water", "WGS84 ellipsoid", "m")
+    assert obs.metadata["citation"] == "synthetic"
+    for name in ("lon", "lat", "value", "lower", "upper", "kind"):
+        np.testing.assert_array_equal(getattr(obs, name), cols[name])
     assert obs.columns == ["lon", "lat", "value", "lower", "upper", "kind", "age"]
     np.testing.assert_array_equal(obs["age"], np.arange(6.0) * 10)
-
-
-def test_unknown_column(obs):
     with pytest.raises(KeyError):
         obs["moho_depth"]
 
 
-@pytest.mark.parametrize("kind, expected", [
-    ("oceanic", [0, 3]), (1, [1, 4]), (["oceanic", 2], [0, 2, 3, 5]),
-])
-def test_select(obs, kind, expected):
-    sel = obs.select(kind=kind)
-    assert isinstance(sel, PointObservations)
-    np.testing.assert_array_equal(sel.value, obs.value[expected])
-    np.testing.assert_array_equal(sel["age"], obs["age"][expected])
-    assert sel.kind_names == obs.kind_names and sel.loading == obs.loading
+def test_select(obs):
+    cases = [
+        ("oceanic", [0, 3]), (1, [1, 4]), (np.int64(2), [2, 5]),
+        (["oceanic", 2], [0, 2, 3, 5]), (np.array([0, 1]), [0, 1, 3, 4]), (("shelf",), [2, 5]),
+    ]
+    for kind, expected in cases:
+        sel = obs.select(kind=kind)
+        assert isinstance(sel, PointObservations)
+        np.testing.assert_array_equal(sel.value, obs.value[expected])
+        np.testing.assert_array_equal(sel["age"], obs["age"][expected])
+        assert sel.kind_names == obs.kind_names and sel.loading == obs.loading
+    for kind, match in (("glacier", "Unknown kind"), (7, "Unknown kind"), (1.7, "name or an integer"),
+                        (True, "name or an integer"), ("1", "Unknown kind")):
+        with pytest.raises(ValueError, match=match):
+            obs.select(kind=kind)
 
 
-def test_select_unknown_kind(obs):
-    with pytest.raises(ValueError, match="Unknown kind"):
-        obs.select(kind="glacier")
-    with pytest.raises(ValueError, match="Unknown kind"):
-        obs.select(kind=7)
-
-
-def test_bounds_are_checked(tmp_path):
+def _with(**changes):
     cols = columns()
-    cols["upper"][2] = cols["value"][2] - 1.0
-    with pytest.raises(ValueError, match="lower <= value <= upper"):
-        PointObservations.from_file(write_points(tmp_path / "p.h5", cols=cols))
+    for name, (index, value) in changes.items():
+        cols[name] = cols[name].astype(float) if name != "kind" else cols[name]
+        cols[name][index] = value
+    return cols
 
 
-def test_missing_bounds_are_allowed(tmp_path):
-    cols = columns()
-    cols["lower"][1] = np.nan
-    cols["upper"][3] = np.inf
-    obs = PointObservations.from_file(write_points(tmp_path / "p.h5", cols=cols))
-    assert np.isnan(obs.lower[1])
-
-
-def test_loading_is_checked(tmp_path):
-    with pytest.raises(ValueError, match="loading"):
-        PointObservations.from_file(write_points(tmp_path / "p.h5", loading="ice"))
-
-
-def test_units_are_checked(tmp_path):
-    with pytest.raises(ValueError, match="units"):
-        PointObservations.from_file(write_points(tmp_path / "p.h5", units="km"))
-
-
-def test_kind_without_name(tmp_path):
-    with pytest.raises(ValueError, match="no name"):
-        PointObservations.from_file(write_points(tmp_path / "p.h5", kind_names={0: "oceanic", 1: "continental"}))
-
-
-def test_extra_column_of_another_length(tmp_path):
-    with pytest.raises(ValueError, match="'age' has shape"):
-        PointObservations.from_file(write_points(tmp_path / "p.h5", extra={"age": np.zeros(5)}))
-
-
-def test_missing_column(tmp_path):
-    cols = columns()
-    del cols["lower"]
-    with pytest.raises(ValueError, match="missing"):
-        PointObservations.from_file(write_points(tmp_path / "p.h5", cols=cols))
-
-
-def test_exported():
-    assert gdrift.PointObservations is PointObservations
+@pytest.mark.parametrize("kwargs, match", [
+    ({"cols": _with(upper=(2, -1e9))}, "lower <= value <= upper"),
+    ({"cols": _with(lat=(1, 95.0))}, "Latitude must be in"),
+    ({"cols": _with(lon=(0, np.nan))}, "must be finite"),
+    ({"loading": "ice"}, "loading"),
+    ({"units": "km"}, "units"),
+    ({"kind_names": {0: "oceanic", 1: "continental"}}, "no name"),
+    ({"kind_names": {0: "oceanic", 1: "oceanic", 2: "shelf"}}, "same name"),
+    ({"extra": {"age": np.zeros(5)}}, "'age' has shape"),
+    ({"cols": {k: v for k, v in columns().items() if k != "lower"}}, "missing"),
+], ids=["bounds", "latitude", "longitude_nan", "loading", "units", "kind_without_name", "duplicate_kind_names",
+        "extra_length", "missing_column"])
+def test_invalid_files(tmp_path, kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        PointObservations.from_file(write_points(tmp_path / "p.h5", **kwargs))

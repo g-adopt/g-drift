@@ -310,7 +310,10 @@ class RadialEarthModel:
         The depth of a point is ``R_earth - |xyz|``. A point outside the
         depth range of a profile gets NaN instead of an exception, so that
         mesh points slightly above the surface do not stop a run. A profile
-        built with ``extrapolate=True`` is evaluated at every depth.
+        built with ``extrapolate=True`` is evaluated at every depth. A depth
+        within ``1e-9 * R_earth`` outside the range is moved to the end of
+        the range, so that points on the surface (``|xyz| = R_earth`` up to
+        rounding) get the surface value.
 
         Parameters
         ----------
@@ -331,13 +334,17 @@ class RadialEarthModel:
         for lbl in enlist(label):
             profile = self.get_profile(lbl)
             values = numpy.full(depth.shape, numpy.nan)
-            if getattr(profile, "extrapolate", False):
+            extrapolating = getattr(profile, "extrapolate", False)
+            if extrapolating:
                 inside = numpy.ones(depth.shape, dtype=bool)
             else:
                 dmin, dmax = profile.min_max_depth()
-                inside = (depth >= dmin) & (depth <= dmax)
+                tolerance = 1e-9 * R_earth
+                depth_lbl = numpy.where((depth < dmin) & (depth >= dmin - tolerance), dmin, depth)
+                depth_lbl = numpy.where((depth_lbl > dmax) & (depth_lbl <= dmax + tolerance), dmax, depth_lbl)
+                inside = (depth_lbl >= dmin) & (depth_lbl <= dmax)
             if inside.any():
-                values[inside] = profile.at_depth(depth[inside])
+                values[inside] = profile.at_depth((depth if extrapolating else depth_lbl)[inside])
             results.append(values)
         return numpy.squeeze(numpy.column_stack(results))
 

@@ -51,8 +51,10 @@ class PointObservations:
     Raises
     ------
     ValueError
-        If the lengths differ, `loading` is not valid, a kind has no name,
-        or ``lower <= value <= upper`` fails where all three are finite.
+        If the lengths differ, a longitude or latitude is not finite, a
+        latitude is outside [-90, 90], `loading` is not valid, a kind has no
+        name, two kinds have the same name, or ``lower <= value <= upper``
+        fails where all three are finite.
     """
 
     def __init__(self, lon, lat, value, lower, upper, kind, kind_names, loading, datum,
@@ -75,10 +77,16 @@ class PointObservations:
                 raise ValueError(f"Column '{name}' has shape {col.shape}, expected ({n},)")
         if not np.issubdtype(columns["kind"].dtype, np.integer):
             raise ValueError(f"Column 'kind' must be integer, not {columns['kind'].dtype}")
+        if not (np.all(np.isfinite(columns["lon"])) and np.all(np.isfinite(columns["lat"]))):
+            raise ValueError("Longitude and latitude must be finite")
+        if np.any(np.abs(columns["lat"]) > 90):
+            raise ValueError("Latitude must be in [-90, 90] degrees")
 
         if loading not in LOADINGS:
             raise ValueError(f"loading must be one of {LOADINGS}, not '{loading}'")
         kind_names = {int(k): str(v) for k, v in kind_names.items()}
+        if len(set(kind_names.values())) != len(kind_names):
+            raise ValueError(f"Two kinds have the same name in kind_names: {kind_names}")
         unnamed = sorted(set(np.unique(columns["kind"]).tolist()) - set(kind_names))
         if unnamed:
             raise ValueError(f"The kinds {unnamed} have no name in kind_names")
@@ -125,12 +133,35 @@ class PointObservations:
                    loading=attribute_str(attrs["loading"]), datum=attribute_str(attrs["datum"]),
                    units=units, extra=extra, metadata=metadata)
 
-    lon = property(lambda self: self._columns["lon"], doc="Geocentric longitude in degrees.")
-    lat = property(lambda self: self._columns["lat"], doc="Geocentric latitude in degrees.")
-    value = property(lambda self: self._columns["value"], doc="The observed values.")
-    lower = property(lambda self: self._columns["lower"], doc="Lower bounds of the values.")
-    upper = property(lambda self: self._columns["upper"], doc="Upper bounds of the values.")
-    kind = property(lambda self: self._columns["kind"], doc="Integer kind of each observation.")
+    @property
+    def lon(self):
+        """Geocentric longitude in degrees."""
+        return self._columns["lon"]
+
+    @property
+    def lat(self):
+        """Geocentric latitude in degrees."""
+        return self._columns["lat"]
+
+    @property
+    def value(self):
+        """The observed values."""
+        return self._columns["value"]
+
+    @property
+    def lower(self):
+        """Lower bounds of the values."""
+        return self._columns["lower"]
+
+    @property
+    def upper(self):
+        """Upper bounds of the values."""
+        return self._columns["upper"]
+
+    @property
+    def kind(self):
+        """Integer kind of each observation."""
+        return self._columns["kind"]
 
     @property
     def columns(self):
@@ -150,25 +181,32 @@ class PointObservations:
 
         Parameters
         ----------
-        kind : str, int or list of str and int
+        kind : str, int, or a list, tuple or array of them
             Names or integer codes of the kinds.
 
         Raises
         ------
         ValueError
-            If a name or code is not in `kind_names`.
+            If a name or code is not in `kind_names`, or a code is not an
+            integer.
         """
         codes_by_name = {v: k for k, v in self.kind_names.items()}
+        if isinstance(kind, (list, tuple, np.ndarray)):
+            requested = list(np.asarray(kind, dtype=object).ravel())
+        else:
+            requested = [kind]
         codes = []
-        for k in (kind if isinstance(kind, (list, tuple)) else [kind]):
+        for k in requested:
             if isinstance(k, str):
                 if k not in codes_by_name:
                     raise ValueError(f"Unknown kind '{k}'. Kinds: {', '.join(codes_by_name)}")
                 codes.append(codes_by_name[k])
-            elif int(k) in self.kind_names:
+            elif isinstance(k, (int, np.integer)) and not isinstance(k, (bool, np.bool_)):
+                if int(k) not in self.kind_names:
+                    raise ValueError(f"Unknown kind {k}. Kinds: {sorted(self.kind_names)}")
                 codes.append(int(k))
             else:
-                raise ValueError(f"Unknown kind {k}. Kinds: {sorted(self.kind_names)}")
+                raise ValueError(f"A kind is a name or an integer code, not {k!r}")
         mask = np.isin(self.kind, codes)
         selected = {name: col[mask] for name, col in self._columns.items()}
         fixed = {c: selected.pop(c) for c in REQUIRED_COLUMNS}

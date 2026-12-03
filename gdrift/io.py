@@ -546,13 +546,16 @@ def read_dataset_file(path, table_names=()):
 def attribute_str(value):
     """Return an HDF5 attribute value as str.
 
-    h5py returns bytes for fixed-length strings and str for variable-length
-    strings, so a reader that accepts both calls this.
+    h5py returns bytes for fixed-length strings, str for variable-length
+    strings, and an array for an attribute written as an array, so a reader
+    that accepts all of them calls this. An array must have one element.
     """
+    if isinstance(value, numpy.ndarray):
+        if value.size != 1:
+            raise ValueError(f"Expected one string, got an attribute array of shape {value.shape}")
+        return attribute_str(value.item())
     if isinstance(value, bytes):
         return value.decode()
-    if isinstance(value, numpy.ndarray) and value.shape == ():
-        return attribute_str(value.item())
     return str(value)
 
 
