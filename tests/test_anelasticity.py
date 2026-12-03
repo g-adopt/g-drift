@@ -249,3 +249,47 @@ def test_apply_anelastic_correction_goes(slb21_model):
     assert np.all(corrected_vs <= elastic_vs)
     # In the warm upper mantle, the correction should be strictly reducing
     assert np.any(corrected_vs < elastic_vs)
+
+
+@pytest.mark.parametrize(
+    "model_class, q_profile",
+    [(CammaranoAnelasticityModel, p) for p in ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"]]
+    + [(GoesAnelasticityModel, p) for p in ["Q1", "Q2"]],
+)
+def test_from_q_profile_frequency(model_class, q_profile):
+    """The default frequency is 1 Hz, Q scales as frequency^a, and lower Q gives a larger velocity reduction."""
+    # Upper-mantle depths only, so that the Goes model does not clamp Q below 660 km.
+    depths = np.array([150e3, 300e3, 500e3])
+    temperatures = np.array([1600.0, 1700.0, 1800.0])
+    frequency = 1 / 33  # 33 s period, as for long-period surface waves
+
+    default = model_class.from_q_profile(q_profile)
+    one_hz = model_class.from_q_profile(q_profile, frequency=1.0)
+    low = model_class.from_q_profile(q_profile, frequency=frequency)
+
+    Q_default = default.compute_Q_shear(depths, temperatures)
+    np.testing.assert_array_equal(Q_default, one_hz.compute_Q_shear(depths, temperatures))
+    np.testing.assert_allclose(
+        low.compute_Q_shear(depths, temperatures),
+        Q_default * frequency ** default.a(depths),
+        rtol=1e-12,
+    )
+
+    thermo_model = ThermodynamicModel(
+        model="SLB_21",
+        composition="pyroliteCFMAS",
+        temps=np.linspace(1000, 2000, 4),
+        depths=np.linspace(100e3, 600e3, 4),
+    )
+    elastic_vs = thermo_model.compute_swave_speed().get_vals()
+    elastic_vp = thermo_model.compute_pwave_speed().get_vals()
+    default_corrected = apply_anelastic_correction(thermo_model, default)
+    low_corrected = apply_anelastic_correction(thermo_model, low)
+    assert np.all(
+        elastic_vs - low_corrected.compute_swave_speed().get_vals()
+        > elastic_vs - default_corrected.compute_swave_speed().get_vals()
+    )
+    assert np.all(
+        elastic_vp - low_corrected.compute_pwave_speed().get_vals()
+        > elastic_vp - default_corrected.compute_pwave_speed().get_vals()
+    )

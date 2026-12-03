@@ -2,7 +2,7 @@
 
 This module implements frequency-dependent anelastic attenuation corrections
 that account for the difference between seismic wave velocities measured at
-seismic frequencies (~1 Hz) and elastic velocities computed from mineral
+seismic frequencies and elastic velocities computed from mineral
 physics at high frequencies (effective infinite frequency limit).
 
 Anelasticity causes seismic waves to attenuate and disperse as they propagate
@@ -57,7 +57,12 @@ Notes
   the pre-exponential factor B, which Cammarano et al. (2003) adjusted so that
   Q_S along a 1300 C adiabat fits radial seismic attenuation models
 - Cammarano Q3 and Goes Q1 are commonly used in geodynamic studies
-- The correction assumes a reference frequency of 1 Hz for seismic waves
+- In both parameterizations omega is the seismic frequency in Hz, not the
+  angular frequency: Cammarano et al. (2003) and Goes et al. (2000) state their
+  frequencies in Hz, and their pre-factors B and A apply to omega in Hz. The
+  default frequency is 1 Hz, as in Cammarano et al. (2003). For long-period
+  data such as surface waves, pass the frequency of the data to
+  `from_q_profile`, because Q scales as frequency^a
 
 References
 ----------
@@ -189,7 +194,8 @@ class CammaranoAnelasticityModel(BaseAnelasticityModel):
     Anelasticity model that follows the homologous temperature approach of Cammarano et al. (2003).
 
     The shear quality factor is Q_S = B * omega^a * exp(a * g * T_m / T), where
-    T_m is the solidus (melting) temperature at the given depth. Cammarano et al.
+    omega is the seismic frequency in Hz (not the angular frequency) and T_m is
+    the solidus (melting) temperature at the given depth. Cammarano et al.
     (2003) assume a constant bulk quality factor Q_K of 1000 in the upper mantle
     and 10,000 in the lower mantle. The default `Q_bulk` here is 10,000 at all
     depths, which is higher than the paper value in the upper mantle.
@@ -213,7 +219,7 @@ class CammaranoAnelasticityModel(BaseAnelasticityModel):
             a (Callable): Frequency dependency parameter.
             solidus (SplineProfile): Solidus temperature profile for mantle.
             Q_bulk (Callable): Bulk quality factor (default is 10000).
-            omega (Callable): Seismic frequency (default is 1).
+            omega (Callable): Seismic frequency in Hz as a function of depth (default is 1 Hz).
         """
         self.B = B
         self.g = g
@@ -223,7 +229,7 @@ class CammaranoAnelasticityModel(BaseAnelasticityModel):
         self.Q_bulk = Q_bulk
 
     @classmethod
-    def from_q_profile(cls, q_profile: str) -> "CammaranoAnelasticityModel":
+    def from_q_profile(cls, q_profile: str, frequency: float = 1.0) -> "CammaranoAnelasticityModel":
         """Create a CammaranoAnelasticityModel from a predefined Q-profile.
 
         Uses the six Q-profiles (Q1-Q6) from Cammarano et al. (2003), with
@@ -232,10 +238,10 @@ class CammaranoAnelasticityModel(BaseAnelasticityModel):
 
             Q = B * omega^a * exp(a * g * T_solidus / T)
 
-        where B controls the overall attenuation amplitude (related to grain
-        size), g is a dimensionless activation energy parameter, a is the
-        frequency exponent, and T_solidus is the solidus temperature at the
-        given depth.
+        where omega is the seismic frequency in Hz, B controls the overall
+        attenuation amplitude (related to grain size), g is a dimensionless
+        activation energy parameter, a is the frequency exponent, and
+        T_solidus is the solidus temperature at the given depth.
 
         All six profiles and their values are from Table 1 of Cammarano et al.
         (2003). B is in s^a.
@@ -258,12 +264,16 @@ class CammaranoAnelasticityModel(BaseAnelasticityModel):
         increases the temperature and pressure dependence of Q_S. For each g,
         B was adjusted so that Q_S along a reference adiabat with a 1300 C
         potential temperature agrees with radial seismic attenuation models.
-        All profiles use a = 0.2 (frequency exponent) and omega = 1.0 Hz, as in
-        the paper. The paper puts the upper/lower mantle jump in Q_S at the
-        ringwoodite-perovskite transition, which is 660 km here.
+        All profiles use a = 0.2 (frequency exponent). The paper fixes omega
+        at 1 Hz, which is the default here. The paper puts the upper/lower
+        mantle jump in Q_S at the ringwoodite-perovskite transition, which is
+        660 km here.
 
         Args:
             q_profile (str): One of "Q1" through "Q6".
+            frequency (float): Seismic frequency omega in Hz, not the angular
+                frequency. Use the frequency of the seismic data, for example
+                1/33 Hz for a 33 s period. Q_S scales as frequency^a.
 
         Returns:
             CammaranoAnelasticityModel: The configured model.
@@ -295,7 +305,7 @@ class CammaranoAnelasticityModel(BaseAnelasticityModel):
             return 0.2
 
         def omega(x):
-            return 1.0
+            return frequency
 
         def Q_kappa(x):
             return numpy.where(x < 660e3, 1e3, 1e4)
@@ -342,7 +352,8 @@ class GoesAnelasticityModel(BaseAnelasticityModel):
 
         Q_mu = A * omega^a * exp(a * (H* + P * V*) / (R * T))
 
-    where A is a pre-exponential factor, H* is activation energy (J/mol),
+    where omega is the seismic frequency in Hz (not the angular frequency),
+    A is a pre-exponential factor, H* is activation energy (J/mol),
     V* is activation volume (m^3/mol), P is pressure from PREM, R is the
     gas constant, and T is temperature (K).
 
@@ -389,7 +400,7 @@ class GoesAnelasticityModel(BaseAnelasticityModel):
         self._depth_to_pressure = scipy.interpolate.interp1d(depths, pressure, kind="linear")
 
     @classmethod
-    def from_q_profile(cls, q_profile: str) -> "GoesAnelasticityModel":
+    def from_q_profile(cls, q_profile: str, frequency: float = 1.0) -> "GoesAnelasticityModel":
         """Create a GoesAnelasticityModel from a predefined Q-profile.
 
         Uses the Goes et al. (2000) parameterization from Table A2 where the
@@ -404,8 +415,14 @@ class GoesAnelasticityModel(BaseAnelasticityModel):
         Q2      0.25   2.0e-4     584           21
         ======= ====== ========== ============= ===============
 
+        Goes et al. (2000) take 1 Hz and 0.02 Hz as representative
+        frequencies for their P-wave and S-wave tomography models.
+
         Args:
             q_profile (str): One of "Q1" or "Q2".
+            frequency (float): Seismic frequency omega in Hz, not the angular
+                frequency (default 1 Hz). Use the frequency of the seismic
+                data. Q_mu scales as frequency^a.
 
         Returns:
             GoesAnelasticityModel: The configured model.
@@ -420,7 +437,7 @@ class GoesAnelasticityModel(BaseAnelasticityModel):
         if q_profile not in parameters:
             raise ValueError(f"Unknown Q-profile '{q_profile}'. Choose from {list(parameters.keys())}.")
 
-        return cls(**parameters[q_profile])
+        return cls(**parameters[q_profile], omega=frequency)
 
     def compute_Q_shear(self, depths: npt.ArrayLike, temperatures: npt.ArrayLike) -> npt.NDArray:
         """Compute the shear Q using the Goes et al. (2000) activation energy formulation.
