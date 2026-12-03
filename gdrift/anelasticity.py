@@ -58,11 +58,21 @@ Notes
   Q_S along a 1300 C adiabat fits radial seismic attenuation models
 - Cammarano Q3 and Goes Q1 are commonly used in geodynamic studies
 - In both parameterizations omega is the seismic frequency in Hz, not the
-  angular frequency: Cammarano et al. (2003) and Goes et al. (2000) state their
-  frequencies in Hz, and their pre-factors B and A apply to omega in Hz. The
-  default frequency is 1 Hz, as in Cammarano et al. (2003). For long-period
-  data such as surface waves, pass the frequency of the data to
-  `from_q_profile`, because Q scales as frequency^a
+  angular frequency. Cammarano et al. (2003) and Goes et al. (2000) state their
+  frequencies in Hz. The default frequency is 1 Hz, as in Cammarano et al.
+  (2003). For long-period data such as surface waves, pass the frequency of the
+  data to `from_q_profile`, because Q scales as frequency^a
+- Cammarano et al. (2003) chose B with omega fixed at 1 Hz, so that Q_S along a
+  1300 C adiabat is consistent with radial seismic attenuation models (they
+  compare with AK135, PREM and QL6). At another frequency, Q_S follows the
+  power law away from that fit: for Q3 at 1/33 Hz, Q_S is about half of the
+  1 Hz value
+- Goes Q1 takes A from model 2 of Sobolev et al. (1996), and Goes Q2 takes it
+  from Berckhemer et al. (1982). The frequency unit for which these A values
+  were derived was not checked here
+- The velocity correction is a low-attenuation approximation that is valid
+  only for large Q. At low frequency, some profiles give small Q in hot mantle
+  (see `apply_anelastic_correction`)
 
 References
 ----------
@@ -101,6 +111,7 @@ gdrift.profile.HirschmannSolidus : Solidus temperature profile
 """
 
 from abc import ABC, abstractmethod
+import numbers
 import warnings
 import numpy
 import numpy.typing as npt
@@ -112,6 +123,13 @@ from .utility import compute_mass, compute_gravity, compute_pressure
 from .constants import R_earth
 
 AnelasticityModel = TypeVar("AnelasticityModel", bound="BaseAnelasticityModel")
+
+
+def _check_frequency(frequency):
+    """Raise ValueError unless frequency is a finite positive scalar."""
+    if (isinstance(frequency, (bool, numpy.bool_)) or not isinstance(frequency, numbers.Real)
+            or not numpy.isfinite(frequency) or frequency <= 0):
+        raise ValueError(f"frequency must be a finite positive scalar in Hz, got {frequency!r}.")
 
 
 class BaseAnelasticityModel(ABC):
@@ -265,21 +283,26 @@ class CammaranoAnelasticityModel(BaseAnelasticityModel):
         B was adjusted so that Q_S along a reference adiabat with a 1300 C
         potential temperature agrees with radial seismic attenuation models.
         All profiles use a = 0.2 (frequency exponent). The paper fixes omega
-        at 1 Hz, which is the default here. The paper puts the upper/lower
-        mantle jump in Q_S at the ringwoodite-perovskite transition, which is
-        660 km here.
+        at 1 Hz, and B is fitted to radial seismic attenuation models (AK135,
+        PREM and QL6) at that frequency. At another frequency, Q_S follows the
+        power law away from that fit: for Q3 at 1/33 Hz, Q_S is about half of
+        the 1 Hz value. The paper puts the upper/lower mantle jump in Q_S at
+        the ringwoodite-perovskite transition, which is 660 km here.
 
         Args:
             q_profile (str): One of "Q1" through "Q6".
             frequency (float): Seismic frequency omega in Hz, not the angular
-                frequency. Use the frequency of the seismic data, for example
-                1/33 Hz for a 33 s period. Q_S scales as frequency^a.
+                frequency (default 1 Hz, as in the paper). Use the frequency
+                of the seismic data, for example 1/33 Hz for a 33 s period.
+                Q_S scales as frequency^a. At low frequency Q_S can become
+                small, see `apply_anelastic_correction`.
 
         Returns:
             CammaranoAnelasticityModel: The configured model.
 
         Raises:
-            ValueError: If q_profile is not one of Q1-Q6.
+            ValueError: If q_profile is not one of Q1-Q6, or if frequency is
+                not a finite positive scalar.
         """
         parameters = {
             "Q1": {"B": [0.5, 10], "g": [20, 10]},
@@ -291,6 +314,7 @@ class CammaranoAnelasticityModel(BaseAnelasticityModel):
         }
         if q_profile not in parameters:
             raise ValueError(f"Unknown Q-profile '{q_profile}'. Choose from {list(parameters.keys())}.")
+        _check_frequency(frequency)
 
         p = parameters[q_profile]
         solidus = BaseAnelasticityModel.build_ghelichkhan_solidus()
@@ -416,19 +440,24 @@ class GoesAnelasticityModel(BaseAnelasticityModel):
         ======= ====== ========== ============= ===============
 
         Goes et al. (2000) take 1 Hz and 0.02 Hz as representative
-        frequencies for their P-wave and S-wave tomography models.
+        frequencies for their P-wave and S-wave tomography models. Q1 takes A
+        from model 2 of Sobolev et al. (1996), and Q2 from Berckhemer et al.
+        (1982). The frequency unit for which these A values were derived was
+        not checked here.
 
         Args:
             q_profile (str): One of "Q1" or "Q2".
             frequency (float): Seismic frequency omega in Hz, not the angular
                 frequency (default 1 Hz). Use the frequency of the seismic
-                data. Q_mu scales as frequency^a.
+                data. Q_mu scales as frequency^a. At low frequency Q_mu can
+                become small, see `apply_anelastic_correction`.
 
         Returns:
             GoesAnelasticityModel: The configured model.
 
         Raises:
-            ValueError: If q_profile is not Q1 or Q2.
+            ValueError: If q_profile is not Q1 or Q2, or if frequency is not a
+                finite positive scalar.
         """
         parameters = {
             "Q1": {"A": 0.148, "H_star": 500e3, "V_star": 20e-6, "a": 0.15},
@@ -436,6 +465,7 @@ class GoesAnelasticityModel(BaseAnelasticityModel):
         }
         if q_profile not in parameters:
             raise ValueError(f"Unknown Q-profile '{q_profile}'. Choose from {list(parameters.keys())}.")
+        _check_frequency(frequency)
 
         return cls(**parameters[q_profile], omega=frequency)
 
@@ -491,6 +521,9 @@ def apply_anelastic_correction(
     within the low attenuation limit. The corrections are based on the equation:
         $1 - \frac{V(anelastic)}{V(elastic)} = \frac{1}{2} \cot(\frac{\alpha \pi}{2}) Q^{-1}$
     as described by Stixrude & Lithgow-Bertelloni (2005, JGR, doi:10.1029/2004JB002965, Eq. 10).
+    This approximation is valid only for large Q. At low frequency some profiles reach small Q
+    in hot mantle: for Goes Q2 at 1/33 Hz, SLB_21 pyrolite at 1200-2000 K and 100-600 km depth
+    gives a minimum Q_S of 1.5 and a minimum V(anelastic)/V(elastic) of 0.17 for Vs.
 
         thermo_model (ThermodynamicModel): The thermodynamic model containing temperature and depth data.
 
