@@ -76,3 +76,34 @@ def test_spline_profile_extrapolation_disabled():
     # Assert that querying out-of-range raises a ValueError
     with pytest.raises(ValueError, match="Depth .* is out of the valid range"):
         profile.at_depth(depth_outside_range)
+
+
+# ── RadialEarthModel.at ─────────────────────────────────────────────────────
+
+def test_radial_at():
+    from gdrift.constants import R_earth
+    from gdrift.profile import RadialEarthModel
+
+    depth = np.array([0.0, 1000e3, 2000e3])
+    density = SplineProfile(depth=depth, value=np.array([3000.0, 4000.0, 5000.0]), name="density")
+    vs = SplineProfile(depth=depth[:2], value=np.array([4000.0, 6000.0]), name="vs")
+    extrapolated = SplineProfile(depth=depth[:2], value=np.array([1.0, 2.0]), name="p", extrapolate=True)
+    model = RadialEarthModel([density, vs, extrapolated])
+
+    direction = np.array([0.6, 0.0, 0.8])
+    xyz = np.outer(R_earth - np.array([-10e3, 500e3, 1500e3]), direction)
+
+    # Inside the range a value, outside NaN, for one label and a list
+    np.testing.assert_allclose(model.at("density", xyz), [np.nan, 3500.0, 4500.0], rtol=1e-9)
+    both = model.at(["density", "vs"], xyz)
+    assert both.shape == (3, 2)
+    np.testing.assert_allclose(both[:, 1], [np.nan, 5000.0, np.nan], rtol=1e-9)
+
+    # A profile built with extrapolate=True is evaluated at every depth
+    np.testing.assert_allclose(model.at("p", xyz), [0.99, 1.5, 2.5], rtol=1e-9)
+
+    # Points on the surface (unit vectors times R_earth) get the surface value, whatever the rounding
+    q = np.random.default_rng(0).normal(size=(10000, 3))
+    q /= np.linalg.norm(q, axis=1)[:, np.newaxis]
+    assert np.any(np.linalg.norm(q * R_earth, axis=1) > R_earth)
+    np.testing.assert_allclose(model.at("density", q * R_earth), 3000.0, rtol=1e-12)

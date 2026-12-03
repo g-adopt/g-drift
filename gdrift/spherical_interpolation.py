@@ -17,19 +17,12 @@ from scipy.spatial import ConvexHull, cKDTree
 
 # Every facet plane of the hull must be at least this distance from the centre
 # of the unit sphere. Equivalently, the circumcircle of each triangle has an
-# angular radius below 60 degrees. A point set in one cap or band of the
-# sphere has a facet that spans the region without points and fails this check.
+# angular radius below 60 degrees, which keeps the radial projection of a
+# triangle onto its plane well conditioned. A point set in one cap or band of
+# the sphere has a facet that spans the region without points and fails this
+# check. A smaller hole is not detected: a hole and a strong local refinement
+# cannot be told apart from the geometry alone.
 MIN_FACET_DISTANCE = 0.5
-
-# The largest circumradius of a triangle must not exceed this factor times the
-# median circumradius. The check refuses a global set with a hole (a region
-# without points), whose triangles across the hole are much larger than the
-# others. Latitude-longitude grids (node or cell registered, with single pole
-# points) and Fibonacci sets have a ratio of about 1.15, uniform random points
-# about 3. A hole of radius 40 degrees in 2,000 Fibonacci points gives 12.5,
-# in 500 points 6.2. A set whose point density varies by more than this factor
-# is also refused.
-MAX_CIRCUMRADIUS_RATIO = 4.0
 
 # Tolerance on the barycentric weights that accepts a query on an edge or at
 # a node of the triangle. Weights below it are set to 0.
@@ -71,12 +64,14 @@ def _unit_vectors(points, name):
 class SphericalLinearInterpolator:
     """Linear interpolation (P1) in the spherical Delaunay triangles of a point set.
 
-    Only the directions of the points are used. The points must cover the
-    whole sphere with a point density that does not vary much: a point set
-    in one region of the sphere, or a global set with a hole, is refused,
-    because its triangulation has triangles that span the region without
-    points. A region without data must therefore be given as NaN values at
-    global points, not as missing points.
+    Only the directions of the points are used, and the density of the
+    points can vary. A region without data must be given as NaN values on
+    points that cover the sphere, not as missing points. The interpolator
+    refuses a point set with a triangle that spans 60 degrees or more (for
+    example a regional set), but it does not detect smaller holes in the
+    point set: a query inside such a hole gets values interpolated across
+    the hole unless the caller sets a distance limit (see
+    `nearest_vertex_chord`).
 
     Memory: besides the triangles, the interpolator keeps the inverse of the
     3x3 matrix of vertices of each triangle (72 bytes per triangle) and a
@@ -95,8 +90,7 @@ class SphericalLinearInterpolator:
         that is two or more points have the same direction.
     NotGlobalError
         If a facet of the hull is closer than `MIN_FACET_DISTANCE` to the
-        centre, or the largest circumradius of a triangle is more than
-        `MAX_CIRCUMRADIUS_RATIO` times the median.
+        centre, that is a triangle spans 60 degrees or more.
 
     Attributes
     ----------
@@ -127,14 +121,6 @@ class SphericalLinearInterpolator:
                 "The points do not cover the whole sphere: a triangle of the convex hull spans "
                 f"{np.degrees(np.arccos(np.clip(facet_distance.min(), -1, 1))):.0f} degrees or more "
                 "(for example a regional point set). Use a global point set.")
-        circumradius = np.sqrt(np.clip(1.0 - facet_distance**2, 0.0, None))
-        ratio = circumradius.max() / np.median(circumradius)
-        if ratio > MAX_CIRCUMRADIUS_RATIO:
-            raise NotGlobalError(
-                f"The points do not cover the whole sphere evenly: the largest triangle has "
-                f"{ratio:.1f} times the median circumradius (limit {MAX_CIRCUMRADIUS_RATIO}). "
-                "The point set has a hole or a strongly varying density. Give regions without "
-                "data as NaN values at global points.")
 
         self.triangles = hull.simplices
         # neighbours[t, j] is the triangle across the edge opposite vertex j of t
@@ -239,6 +225,26 @@ class SphericalLinearInterpolator:
         weights[weights < WEIGHT_TOLERANCE] = 0.0
         weights /= weights.sum(axis=1, keepdims=True)
         return self.triangles[found_triangle], weights
+
+    def nearest_vertex_chord(self, query, vertices):
+        """Return the chord distance on the unit sphere from each query to the nearest of its vertices.
+
+        Callers use it as the distance to the data, to return NaN for queries
+        far from all nodes, for example inside a hole of the point set.
+
+        Parameters
+        ----------
+        query : array_like, shape (M, 3)
+            Cartesian positions. Only their directions are used.
+        vertices : ndarray of int, shape (M, 3)
+            The vertices that `locate` returned for `query`.
+
+        Returns
+        -------
+        ndarray, shape (M,)
+        """
+        q = _unit_vectors(np.atleast_2d(query), "query")
+        return np.linalg.norm(self.nodes[vertices] - q[:, np.newaxis, :], axis=2).min(axis=1)
 
     @staticmethod
     def interpolate(values, vertices, weights):

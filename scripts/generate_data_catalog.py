@@ -59,6 +59,8 @@ def usage_line(dataset: Dict[str, Any]) -> str:
     - SEISMIC_MODEL: `SeismicModel` takes the name without "3d_seismic_".
     - EARTH_MODEL_3D: `EarthModel3D.from_dataset` takes the name without
       "3d_earthmodel_".
+    - SPHERICAL_HARMONICS, FIBONACCI_GRID, POINT_OBSERVATIONS: `gdrift.load`
+      takes the full name and picks the class from the `layout` of the entry.
 
     Parameters
     ----------
@@ -91,6 +93,9 @@ def usage_line(dataset: Dict[str, Any]) -> str:
     # 3-D models that are not seismic: a class method, name without its prefix
     if utility == "EARTH_MODEL_3D":
         return f'gdrift.EarthModel3D.from_dataset("{name.removeprefix(EARTH_MODEL_3D_PREFIX)}")'
+    # Fields on the sphere and point observations: the loader reads the layout
+    if utility in ("SPHERICAL_HARMONICS", "FIBONACCI_GRID", "POINT_OBSERVATIONS"):
+        return f'gdrift.load("{name}")'
     return ""
 
 
@@ -260,6 +265,9 @@ class DatasetCatalogGenerator:
             "THERMODYNAMIC_MODEL",
             "TOMOGRAPHY_MODEL",
             "EARTH_MODEL_3D",
+            "GRAVITY_MODEL",
+            "SURFACE_FIELD",
+            "RESIDUAL_TOPOGRAPHY",
         ]
 
         type_names = {
@@ -269,6 +277,9 @@ class DatasetCatalogGenerator:
             "THERMODYNAMIC_MODEL": "Thermodynamic Models",
             "TOMOGRAPHY_MODEL": "Seismic Tomography Models",
             "EARTH_MODEL_3D": "3D Earth Models (not seismic)",
+            "GRAVITY_MODEL": "Gravity Field Models",
+            "SURFACE_FIELD": "Surface Fields",
+            "RESIDUAL_TOPOGRAPHY": "Residual Topography",
         }
 
         for dtype in type_order:

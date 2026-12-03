@@ -42,7 +42,7 @@ jobs:
         run: |
           . .venv/bin/activate
           pip install -e .
-          pip install matplotlib pytest pytest-xdist boto3
+          pip install matplotlib pytest pytest-xdist boto3 pyshtools
 
       - name: Run unit tests
         run: |

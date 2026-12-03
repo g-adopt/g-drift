@@ -49,6 +49,11 @@ dev = [
     "black>=22.0",
     "flake8>=5.0",
     "mypy>=0.990",
+    "pyshtools>=4.13",
+]
+# Spherical harmonic fields (gdrift.SphericalHarmonics, gdrift.hydrostatic_figure)
+sh = [
+    "pyshtools>=4.13",
 ]
 docs = [
     "mkdocs>=1.5",

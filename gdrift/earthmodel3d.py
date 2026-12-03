@@ -488,8 +488,7 @@ class EarthModel3D(AbstractEarthModel):
         if self._lateral_interpolator is not None:
             vertices, weights = self._lateral_interpolator.locate(query_unit)
             # The nearest of the three vertices stands in for the nearest node.
-            vertex_xyz = self._lateral_interpolator.nodes[vertices]
-            nearest = np.linalg.norm(vertex_xyz - query_unit[:, np.newaxis, :], axis=2).min(axis=1)
+            nearest = self._lateral_interpolator.nearest_vertex_chord(query_unit, vertices)
             return vertices, weights, nearest
 
         dists_2d, idx_2d = self._unit_tree.query(query_unit, k=self.nearest_neighbours)
@@ -579,7 +578,7 @@ class EarthModel3D(AbstractEarthModel):
         layer, are interpolated linearly in the spherical triangles of the
         points of a layer and then linearly in radius. Other data are
         interpolated with a kernel over the nearest neighbours in 3D. If the
-        points of a layer do not cover the whole sphere evenly or have
+        points of a layer do not cover the whole sphere or have
         repeated directions, a warning gives the reason, and the lateral
         step of layered data is inverse distance weighting (1/d²) over the
         `nearest_neighbours` nodes of a layer, or the weights of `kernel`

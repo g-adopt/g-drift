@@ -63,6 +63,7 @@ FAKE_GDRIFT = SimpleNamespace(
     ThermodynamicModel=_recorder("ThermodynamicModel"),
     SeismicModel=_recorder("SeismicModel"),
     EarthModel3D=SimpleNamespace(from_dataset=_recorder("EarthModel3D.from_dataset")),
+    load=_recorder("load"),
 )
 
 with open(MANIFEST) as f:
@@ -101,6 +102,9 @@ def test_usage_line_loads_its_own_dataset(dataset):
     elif loader == "EarthModel3D.from_dataset":
         assert args[0] in gdrift.AVAILABLE_EARTH_MODELS_3D
         assert f"3d_earthmodel_{args[0]}" == name
+    elif loader == "load":
+        assert args == (name,)
+        assert dataset.get("layout") in gdrift.loader.LAYOUT_CLASSES
     else:
         pytest.fail(f"unexpected loader {loader}")
 

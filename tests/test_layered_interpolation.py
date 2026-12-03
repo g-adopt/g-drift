@@ -107,9 +107,9 @@ def test_kernel_rules(model):
     with pytest.raises(ValueError, match="linearly in spherical triangles"):
         model.at("f", xyz, support_radius=1e5)
 
-    # Layers with a hole: lateral IDW with a warning, and the kernel is used
+    # Regional layers (a 60-degree cap is missing): lateral IDW with a warning, and the kernel is used
     unit = fibonacci_sphere(20000)
-    holed = unit[unit[:, 2] < np.cos(np.radians(30))]
+    holed = unit[unit[:, 2] < np.cos(np.radians(70))]
     regional = layered_model(holed, default_max_distance=500e3)
     with pytest.warns(UserWarning, match="inverse distance weights.*whole sphere"):
         assert regional._interpolation_mode() == "layer_idw"

@@ -14,8 +14,14 @@ The package is organized into several key modules:
   SHA256 verification and local caching (io.py, datasetnames.py)
 - **1D Profiles**: Radial Earth models and solidus profiles with spline
   interpolation (profile.py)
-- **3D Models**: KD-tree based spatial interpolation with multiple kernel
-  functions for seismic tomography (earthmodel3d.py, seismic.py)
+- **3D Models**: seismic tomography and other 3D models; layered files are
+  interpolated linearly in spherical triangles and in radius, other files
+  with kernels over KD-tree neighbours (earthmodel3d.py, seismic.py,
+  spherical_interpolation.py)
+- **Fields on the sphere**: quantities at Fibonacci points (surface.py),
+  spherical harmonic coefficients through pyshtools (harmonics.py), and
+  point observations with bounds (observations.py), all loaded by their
+  file layout with `load` (loader.py)
 - **Thermodynamics**: 2D lookup tables for depth-temperature property queries
   (mineralogy.py)
 - **Anelasticity**: Frequency-dependent velocity corrections for converting
@@ -32,10 +38,15 @@ PreliminaryRefEarthModel : PREM radial reference model
 RadialEarthModelFromFile : Load custom 1D profiles from HDF5
 CammaranoAnelasticityModel : Anelastic corrections (B, g parameterization)
 GoesAnelasticityModel : Anelastic corrections (activation energy parameterization)
+FibonacciGrid : Quantities on the sphere, linear interpolation in triangles
+SphericalHarmonics : Spherical harmonic coefficients (pyshtools) with `at`
+PointObservations : Point observations with bounds, kinds and extra columns
 
 Key Functions
 -------------
 load_dataset : Download and load datasets from remote storage
+load : Load a dataset with a `layout` (fields on the sphere, observations)
+hydrostatic_figure : Zonal coefficients of a hydrostatic figure of the Earth
 apply_anelastic_correction : Apply frequency-dependent velocity corrections
 regularise_thermodynamic_table : Smooth phase transitions in lookup tables
 compute_gravity : Radial gravity profile from density
@@ -84,6 +95,10 @@ from .profile import PreliminaryRefEarthModel, RadialEarthModelFromFile, Hirschm
 from .utility import compute_gravity, compute_mass, compute_pressure, geodetic_to_cartesian, cartesian_to_geodetic, dimensionalise_coords, nondimensionalise_coords, fibonacci_sphere, great_circle_path, great_circle_cross_section
 from .seismic import SeismicModel, AVAILABLE_SEISMIC_MODELS
 from .gplates import CoastlineVTKFile
+from .surface import FibonacciGrid
+from .harmonics import SphericalHarmonics, hydrostatic_figure
+from .observations import PointObservations
+from .loader import load
 
 try:
     from ._version import version as __version__
@@ -132,5 +147,10 @@ __all__ = [
     "AVAILABLE_SEISMIC_MODELS",
     "DATASET_REGISTRY",
     "CoastlineVTKFile",
+    "FibonacciGrid",
+    "SphericalHarmonics",
+    "hydrostatic_figure",
+    "PointObservations",
+    "load",
     "__version__",
 ]

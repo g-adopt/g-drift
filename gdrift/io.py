@@ -47,6 +47,7 @@ Key Functions
 -------------
 load_dataset : Main entry point - download, verify, and load HDF5 dataset
 fetch_dataset : Return the local path of a verified dataset file
+read_dataset_file : Read the arrays and attributes of a local HDF5 file
 create_dataset_file : Developer utility for creating new datasets
 download_all_datasets : Bulk download all registered datasets
 data_dir : Local cache directory
@@ -493,24 +494,29 @@ def fetch_dataset(dataset_name: str) -> Path:
     return _fetch(ds.get_filename(), ds.file_hash, ds.name, legacy_names=(hash_name(ds.name) + ".h5",))
 
 
-def load_dataset(dataset_name: str, table_names=[], return_metadata=False):
-    """Load a dataset from local cache, downloading if necessary.
+def read_dataset_file(path, table_names=()):
+    """Read the arrays and attributes of a gdrift HDF5 file.
+
+    A file with a group "prop" (the thermodynamic tables) is read as the
+    groups "prop" and "opti", each a dict of arrays. Any other file is read
+    as a flat dict of its top-level arrays.
 
     Args:
-        dataset_name (str): Dataset name (without .h5 extension)
-        table_names (list, optional): Specific tables to load. Defaults to [].
-        return_metadata (bool, optional): Whether to return file-level metadata.
+        path (str or Path): Local HDF5 file.
+        table_names (sequence of str, optional): Read only these arrays
+            (of each group, for a grouped file). Default is all arrays.
 
     Returns:
-        dict: dictionary with all the datasets (and optionally metadata tuple)
+        tuple: ``(dataset, metadata, attributes)``. ``metadata`` holds the
+        attributes of the file. ``attributes`` holds the attributes of each
+        array that is read, ``{name: {attr: value}}``, where the name of an
+        array in a group is ``"group/name"``.
     """
-    # Local path of a file whose hash matches the manifest (downloads if needed)
-    dataset_path = fetch_dataset(dataset_name)
-
     dataset = {}
     metadata = {}
+    attributes = {}
 
-    with h5py.File(dataset_path, "r") as fi:
+    with h5py.File(path, "r") as fi:
         # Detect structure: grouped (thermodynamic models) or flat (other datasets)
         if 'prop' in fi and isinstance(fi['prop'], h5py.Group):
             # GROUPED STRUCTURE (SLB thermodynamic models)
@@ -522,20 +528,64 @@ def load_dataset(dataset_name: str, table_names=[], return_metadata=False):
                     for key in group_keys:
                         if key in fi[group_name]:
                             dataset[group_name][key] = numpy.array(fi[group_name][key])
+                            attributes[f"{group_name}/{key}"] = dict(fi[group_name][key].attrs)
         else:
             # FLAT STRUCTURE (reference models, seismic models, solidus profiles)
             keys_to_get = table_names if table_names else fi.keys()
             for key in keys_to_get:
                 dataset[key] = numpy.array(fi.get(key))
+                attributes[key] = dict(fi[key].attrs) if key in fi else {}
 
         # Load metadata (always at file level)
         for meta_key in fi.attrs.keys():
             metadata[meta_key] = fi.attrs[meta_key]
 
+    return dataset, metadata, attributes
+
+
+def attribute_str(value):
+    """Return an HDF5 attribute value as str.
+
+    h5py returns bytes for fixed-length strings, str for variable-length
+    strings, and an array for an attribute written as an array, so a reader
+    that accepts all of them calls this. An array must have one element.
+    """
+    if isinstance(value, numpy.ndarray):
+        if value.size != 1:
+            raise ValueError(f"Expected one string, got an attribute array of shape {value.shape}")
+        return attribute_str(value.item())
+    if isinstance(value, bytes):
+        return value.decode()
+    return str(value)
+
+
+def load_dataset(dataset_name: str, table_names=[], return_metadata=False, return_attributes=False):
+    """Load a dataset from local cache, downloading if necessary.
+
+    Args:
+        dataset_name (str): Dataset name (without .h5 extension)
+        table_names (list, optional): Specific tables to load. Defaults to [].
+        return_metadata (bool, optional): Whether to return file-level metadata.
+        return_attributes (bool, optional): Whether to return the attributes
+            of each array, as ``{array_name: {attr: value}}`` (for example
+            the ``units`` of each quantity). See `read_dataset_file`.
+
+    Returns:
+        dict: dictionary with all the datasets. With ``return_metadata``,
+        the tuple ``(dataset, metadata)``. With ``return_attributes``, the
+        array attributes are appended as the last item of the tuple:
+        ``(dataset, attributes)`` or ``(dataset, metadata, attributes)``.
+    """
+    # Local path of a file whose hash matches the manifest (downloads if needed)
+    dataset_path = fetch_dataset(dataset_name)
+    dataset, metadata, attributes = read_dataset_file(dataset_path, table_names)
+
+    result = (dataset,)
     if return_metadata:
-        return dataset, metadata
-    else:
-        return dataset
+        result += (metadata,)
+    if return_attributes:
+        result += (attributes,)
+    return result if len(result) > 1 else dataset
 
 
 def download_all_datasets(datasets=None):

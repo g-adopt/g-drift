@@ -33,6 +33,7 @@ Interpolation:
 
 Sampling:
   fibonacci_sphere : Uniform point distribution on unit sphere
+  lonlat_to_unit : Unit vectors for geocentric longitude and latitude
 
 Array Helpers:
   enlist : Ensure input is numpy array
@@ -407,6 +408,16 @@ def fibonacci_sphere(n):
     x = numpy.cos(theta) * radius
     z = numpy.sin(theta) * radius
     return numpy.array([[x[i], y[i], z[i]] for i in range(len(x))])
+
+
+def lonlat_to_unit(lon, lat):
+    """Return unit vectors (M, 3) for geocentric longitude and latitude in degrees.
+
+    `lon` and `lat` are broadcast against each other and flattened.
+    """
+    lon, lat = numpy.broadcast_arrays(numpy.radians(lon), numpy.radians(lat))
+    lon, lat = lon.ravel(), lat.ravel()
+    return numpy.column_stack([numpy.cos(lat) * numpy.cos(lon), numpy.cos(lat) * numpy.sin(lon), numpy.sin(lat)])
 
 
 def great_circle_path(lat_A, lon_A, lat_B, lon_B, n_points=360, major_arc=False):

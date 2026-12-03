@@ -117,6 +117,13 @@ class DatasetType(Enum):
         (e.g., the viscosity model of Lloyd et al., 2024). Their dataset
         names start with "3d_earthmodel_", and they load through
         `EarthModel3D.from_dataset`.
+    GRAVITY_MODEL : str
+        Spherical harmonic models of the gravity field (e.g., EGM2008).
+    SURFACE_FIELD : str
+        Quantities on the surface of the sphere (e.g., seafloor age,
+        lithosphere thickness).
+    RESIDUAL_TOPOGRAPHY : str
+        Point observations of residual topography.
 
     Examples
     --------
@@ -131,6 +138,9 @@ class DatasetType(Enum):
     THERMODYNAMIC_MODEL = "Thermodynamic Model of Mantle Rocks"
     TOMOGRAPHY_MODEL = "Seismic Tomography Model"
     EARTH_MODEL_3D = "3d Earth Model"
+    GRAVITY_MODEL = "Gravity Field Model"
+    SURFACE_FIELD = "2d Surface Field"
+    RESIDUAL_TOPOGRAPHY = "Residual Topography"
 
 
 class UtilityClass(Enum):
@@ -157,6 +167,15 @@ class UtilityClass(Enum):
     EARTH_MODEL_3D : str
         "EarthModel3D" - Loader for 3D models that are not seismic
         tomography, through `EarthModel3D.from_dataset(<model name>)`.
+    SPHERICAL_HARMONICS : str
+        "SphericalHarmonics" - Spherical harmonic coefficients, through
+        `gdrift.load(<dataset name>)`.
+    FIBONACCI_GRID : str
+        "FibonacciGrid" - Quantities on the sphere at Fibonacci points,
+        through `gdrift.load(<dataset name>)`.
+    POINT_OBSERVATIONS : str
+        "PointObservations" - Point observations with bounds and kinds,
+        through `gdrift.load(<dataset name>)`.
 
     Examples
     --------
@@ -175,6 +194,19 @@ class UtilityClass(Enum):
     THERMODYNAMIC = "ThermodynamicModel"
     SEISMIC_MODEL = "SeismicModel"
     EARTH_MODEL_3D = "EarthModel3D"
+    SPHERICAL_HARMONICS = "SphericalHarmonics"
+    FIBONACCI_GRID = "FibonacciGrid"
+    POINT_OBSERVATIONS = "PointObservations"
+
+
+# File layouts of the datasets that load through `gdrift.load`, and the
+# utility class that each layout needs in the manifest. The value of the
+# utility class is the name of the gdrift class that reads the layout.
+LAYOUTS = {
+    "fibonacci_grid": UtilityClass.FIBONACCI_GRID,
+    "spherical_harmonics": UtilityClass.SPHERICAL_HARMONICS,
+    "points": UtilityClass.POINT_OBSERVATIONS,
+}
 
 
 @dataclass
@@ -193,6 +225,8 @@ class Dataset:
         file_hash: Optional SHA256 hash for file integrity verification
         fields: Optional list of field names in the file
         regional: Optional flag for regional (not global) models
+        layout: Optional file layout of a dataset that loads through
+            `gdrift.load` (a key of `LAYOUTS`)
         filename: File name on the server and in the cache. It is the SHA256
             of the file content plus ".h5", so each version of a dataset has
             its own file name.
@@ -208,6 +242,7 @@ class Dataset:
     fields: Optional[List[str]] = None
     regional: Optional[bool] = None
     filename: Optional[str] = None
+    layout: Optional[str] = None
 
     def __post_init__(self):
         """Validate dataset fields after dataclass initialization.
@@ -219,8 +254,9 @@ class Dataset:
         Raises
         ------
         ValueError
-            If name or source is empty, source is "unknown", or year is
-            outside the range [1900, 2030].
+            If name or source is empty, source is "unknown", year is
+            outside the range [1900, 2030], or the layout is not a key of
+            `LAYOUTS` or does not match the utility class.
 
         Notes
         -----
@@ -236,6 +272,14 @@ class Dataset:
             raise ValueError("Dataset source cannot be 'unknown' - please provide proper citation")
         if self.year is not None and (self.year < 1900 or self.year > 2030):
             raise ValueError("Year must be between 1900 and 2030")
+        if self.layout is not None:
+            if self.layout not in LAYOUTS:
+                raise ValueError(
+                    f"Dataset {self.name}: unknown layout {self.layout!r}. Layouts: {', '.join(LAYOUTS)}")
+            if self.utility != LAYOUTS[self.layout]:
+                raise ValueError(
+                    f"Dataset {self.name}: layout {self.layout!r} needs the utility "
+                    f"{LAYOUTS[self.layout].name}, not {self.utility.name if self.utility else None}")
 
     def __str__(self) -> str:
         utility_str = self.utility.value if self.utility else "No utility class specified"
@@ -427,6 +471,7 @@ def _build_registry_from_manifest() -> List[Dataset]:
             fields=entry.get("fields"),
             regional=entry.get("regional"),
             filename=entry.get("filename"),
+            layout=entry.get("layout"),
         )
         datasets.append(ds)
     return datasets
