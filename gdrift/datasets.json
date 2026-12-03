@@ -2056,7 +2056,7 @@
     },
     {
       "name": "2d_gravity_EGM2008",
-      "filename": "ad0e7e6b29c727fe4280fa3f2fa7bcfd173033ce4d970ce0d29c642591ada932.h5",
+      "filename": "215492e66cbca02d2c9f0e0e627bb10613a8137790e807dde235b32df84b8495.h5",
       "type": "GRAVITY_MODEL",
       "utility": "SPHERICAL_HARMONICS",
       "layout": "spherical_harmonics",
@@ -2071,20 +2071,21 @@
         "sigma_C",
         "sigma_S"
       ],
-      "sha256": "ad0e7e6b29c727fe4280fa3f2fa7bcfd173033ce4d970ce0d29c642591ada932",
+      "sha256": "215492e66cbca02d2c9f0e0e627bb10613a8137790e807dde235b32df84b8495",
       "metadata_source": "web_search",
-      "metadata_complete": true
+      "metadata_complete": true,
+      "etag": null
     },
     {
       "name": "points_residualtopography_Holdt2022_oceanic",
-      "filename": "0760abb5638e72f52d08421cbe2f43730c1ed2e409b4f8dff910f772faaaccd6.h5",
+      "filename": "79587531e59da6da8d02abba27c004874f738d70070a95adf9ace5908dcdad7e.h5",
       "type": "RESIDUAL_TOPOGRAPHY",
       "utility": "POINT_OBSERVATIONS",
       "layout": "points",
       "source": "Holdt, M. C., et al. 'Densely sampled global dynamic topographic observations and their significance.' Journal of Geophysical Research: Solid Earth 127.7 (2022): e2022JB024391.",
       "doi": "10.1029/2022JB024391",
       "year": 2022,
-      "description": "Oceanic residual depths of Holdt et al. (2022): all 10,874 measurements averaged in 1-degree bins, from the three oceanic files of Mendeley Data doi:10.17632/f79bw527cg.1 (licence CC BY 4.0). Water-loaded, relative to the geoid and to the optimal plate model of the paper; positive values are shallower than the plate model. kind: crust_corrected (circles, 1,312; sediment and crustal corrections), upper_limit (downward triangles, 4,464; sediment correction only, crust deemed thicker than average) and lower_limit (upward triangles, 5,098; crust deemed thinner than average), from Fig. 12 of the paper and Tables D.1 to D.3 of the thesis of M. C. Holdt (doi:10.17863/CAM.89338). lower and upper are the value minus and plus its 1-sigma error. Converted from km to m; coordinates as published.",
+      "description": "Oceanic residual depths of Holdt et al. (2022): all 10,874 measurements averaged in 1-degree bins, from the three oceanic files of Mendeley Data doi:10.17632/f79bw527cg.1 (licence CC BY 4.0). Water-loaded, relative to the geoid and to the optimal plate model of the paper; positive values are shallower than the plate model. kind: crust_corrected (circles, 1,312; sediment and crustal corrections), upper_limit (downward triangles, 4,464; sediment correction only, crust deemed thicker than average) and lower_limit (upward triangles, 5,098; crust deemed thinner than average), from Fig. 12 of the paper and Tables D.1 to D.3 of the thesis of M. C. Holdt (doi:10.17863/CAM.89338). lower and upper are the value minus and plus its 1-sigma error. Two down triangles far below the rest are kept as published: -7,576 m at 28.1E 33.1N (eastern Mediterranean) and -5,856 m at 161.7W 53.4N (Aleutian trench). Converted from km to m; coordinates as published.",
       "author": "Holdt, M. C., White, N. J., Stephenson, S. N., & Conway-Jones, B. W.",
       "fields": [
         "lon",
@@ -2094,20 +2095,21 @@
         "upper",
         "kind"
       ],
-      "sha256": "0760abb5638e72f52d08421cbe2f43730c1ed2e409b4f8dff910f772faaaccd6",
+      "sha256": "79587531e59da6da8d02abba27c004874f738d70070a95adf9ace5908dcdad7e",
       "metadata_source": "web_search",
-      "metadata_complete": true
+      "metadata_complete": true,
+      "etag": null
     },
     {
       "name": "points_residualtopography_Dunn2026_southern_ocean",
-      "filename": "34ea1bda8bed0b9988bdece389c97a75392889141f5cf8c4fe317fdcead477f1.h5",
+      "filename": "33d00964486c3c2b7fa8b227e495e8f7060057c6b5cf7dcc223bdf489b091993.h5",
       "type": "RESIDUAL_TOPOGRAPHY",
       "utility": "POINT_OBSERVATIONS",
       "layout": "points",
       "source": "Dunn, A. C. A., et al. 'Mantle dynamic topography of the fringing oceanic basins of Antarctica.' Journal of Geophysical Research: Solid Earth 131.4 (2026): e2025JB033101.",
       "doi": "10.1029/2025JB033101",
       "year": 2026,
-      "description": "Southern Ocean residual depths of Dunn et al. (2026): 2,104 measurements south of 50S averaged in 1-degree bins, with the measurements of Holdt et al. (2022) south of 50S recomputed, from ResidualDepths_SouthernOcean.csv of Zenodo doi:10.5281/zenodo.17234276 (licence CC BY 4.0). Water-loaded, relative to the geoid and to the plate model of Holdt et al. (2025), so the datum differs from Holdt et al. (2022). kind from Plotting_Symbol: crust_corrected (c, 142), upper_limit (i, 982) and lower_limit (t, 980), from the Zenodo description and Fig. 8 of the paper. lower and upper are the smaller and the larger of the Minimum and Maximum columns, which are in either order in the source; they equal the value in 227 rows and are NaN in 1 row where they do not bracket the value. Extra column age (Ma). Converted from km to m; coordinates as published.",
+      "description": "Southern Ocean residual depths of Dunn et al. (2026): 2,104 measurements south of 50S averaged in 1-degree bins, with the measurements of Holdt et al. (2022) south of 50S recomputed, from ResidualDepths_SouthernOcean.csv of Zenodo doi:10.5281/zenodo.17234276 (licence CC BY 4.0). Water-loaded, relative to the geoid and to the plate model of Holdt et al. (2025), so the datum differs from Holdt et al. (2022). kind from Plotting_Symbol: crust_corrected (c, 142), upper_limit (i, 982) and lower_limit (t, 980), from the Zenodo description and Fig. 8 of the paper. Triangles have the sediment correction, and those within 500 km of a crustal constraint also an interpolated crustal correction (Fig. 8). lower and upper are the smaller and the larger of the Minimum and Maximum columns, which are in either order in the source and whose meaning the source does not state (not a 1-sigma error); they equal the value in 227 rows and are NaN in 1 row where they do not bracket the value. Extra column age (Ma). Converted from km to m; coordinates as published.",
       "author": "Dunn, A. C. A., White, N. J., Larter, R., Slay, P. L., & Holdt, M. C.",
       "fields": [
         "lon",
@@ -2118,9 +2120,10 @@
         "kind",
         "age"
       ],
-      "sha256": "34ea1bda8bed0b9988bdece389c97a75392889141f5cf8c4fe317fdcead477f1",
+      "sha256": "33d00964486c3c2b7fa8b227e495e8f7060057c6b5cf7dcc223bdf489b091993",
       "metadata_source": "web_search",
-      "metadata_complete": true
+      "metadata_complete": true,
+      "etag": null
     }
   ]
 }

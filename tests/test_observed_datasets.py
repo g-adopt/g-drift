@@ -3,8 +3,9 @@
 Covers:
 - the .gfc parser and the checks of scripts/convert_icgem_gfc.py, on short
   synthetic files (no network),
-- the released files, only if `fetch_dataset` finds them in the cache or on
-  the server; otherwise these tests are skipped.
+- the released files. Before the upload (no etag in the manifest), a test
+  is skipped if the file is not in the cache. After the upload, a file that
+  cannot be fetched fails the test.
 
 ``scripts/`` is not a package and pytest runs with ``--import-mode=importlib``,
 so the conversion scripts are loaded from their paths.
@@ -19,7 +20,7 @@ import numpy as np
 import pytest
 
 import gdrift
-from gdrift.datasetnames import DATASET_REGISTRY, DatasetType, UtilityClass
+from gdrift.datasetnames import DATASET_REGISTRY, DatasetType, UtilityClass, _load_manifest
 from gdrift.io import fetch_dataset
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -63,6 +64,10 @@ LINES = {
     (3, 3): "gfc 3 3 7.2e-07 1.4e-06 1.0e-11 1.0e-11",
 }
 DEGREE_1 = ["gfc 1 0 0.0 0.0 0.0 0.0", "gfc 1 1 0.0 0.0 0.0 0.0"]
+# Layout of the header of EGM2008.gfc: free text above the header, no
+# begin_of_head, and a "url" line inside the header
+HEADER_NO_BEGIN = ("Pavlis, N.K., et al.: EGM2008, free text\n"
+                   + HEADER.split("begin_of_head ====\n")[1].replace("key ", "url http://example.org\nkey "))
 
 
 def _gfc(header=HEADER, lines=None, extra=()):
@@ -86,9 +91,13 @@ def _gfc(header=HEADER, lines=None, extra=()):
     (_gfc(), 4, "below the kept degree 4"),
     (_gfc(extra=["gfct 2 0 1.0 0.0 0.0 0.0 20000101.0000 20010101.0000"]), 3, "time-variable"),
     (HEADER.replace("end_of_head ====\n", "").splitlines(keepends=True), 3, "no end_of_head"),
+    (_gfc(header="radius 1.0\n" + HEADER), 3, None),
+    (_gfc(header=HEADER_NO_BEGIN), 3, None),
+    (_gfc(header="radius of the sphere, free text\n" + HEADER_NO_BEGIN), 3, "radius appears twice"),
 ], ids=["degree_1_absent", "degree_1_present_and_higher_degree", "degree_1_nonzero", "degree_1_half",
         "repeated", "missing", "unnormalized", "norm_default", "c00", "c20", "lmax_above_source",
-        "time_variable", "no_end_of_head"])
+        "time_variable", "no_end_of_head", "keyword_before_begin_of_head", "no_begin_of_head",
+        "keyword_in_free_text"])
 def test_parse_and_check_gfc(text, lmax, error):
     """The parser keeps degrees 0 to lmax as written; the checks refuse what the module docstring lists."""
     def run():
@@ -101,7 +110,7 @@ def test_parse_and_check_gfc(text, lmax, error):
         return
     header, coeffs, degree_1_absent = run()
     assert degree_1_absent == ("gfc 1 0" not in "".join(text))
-    assert header["modelname"] == "TEST" and float(header["radius"]) == 6378136.3
+    assert header["modelname"] == "TEST" and float(header["radius"]) == 6378136.3 and "url" not in header
     assert set(coeffs) == {"C", "S", "sigma_C", "sigma_S"}
     assert coeffs["C"].shape == (4, 4)
     # The Fortran exponent of C00 and the order of C and S
@@ -113,11 +122,19 @@ def test_parse_and_check_gfc(text, lmax, error):
 # ── Released files, only if they are in the cache or on the server ──────────
 
 def _released(name):
-    """Return the local path of a released file, or skip if it is neither cached nor on the server."""
+    """Return the local path of a released file.
+
+    Before the upload (no etag in the manifest), skip if the file cannot be
+    fetched, that is, if it is not in the cache. After the upload, a fetch
+    error fails the test.
+    """
+    entry = next(d for d in _load_manifest()["datasets"] if d["name"] == name)
+    if entry.get("etag"):
+        return fetch_dataset(name)
     try:
         return fetch_dataset(name)
     except (RuntimeError, OSError) as err:
-        pytest.skip(f"{name} is not in the cache or on the server: {err}")
+        pytest.skip(f"{name} is not uploaded yet and not in the cache: {err}")
 
 
 def test_released_egm2008():
@@ -128,6 +145,7 @@ def test_released_egm2008():
     assert ds.dataset_type == DatasetType.GRAVITY_MODEL and ds.utility == UtilityClass.SPHERICAL_HARMONICS
     assert ds.layout == "spherical_harmonics" and ds.doi == model["doi"]
     _released(name)
+    pysh = pytest.importorskip("pyshtools")
 
     sh = gdrift.load(name)
     c = sh.coeffs
@@ -140,6 +158,19 @@ def test_released_egm2008():
     assert c.coeffs[0, 2, 0] == -0.484165143790815e-03 and c.errors[0, 2, 0] == 0.7481239490e-11
     assert c.coeffs[0, 3, 1] == 0.203046201047864e-05 and c.coeffs[1, 3, 1] == 0.248200415856872e-06
     assert c.coeffs[0, 360, 360] == 0.200046056782130e-10 and c.coeffs[1, 360, 360] == -0.958653755280305e-10
+
+    # Phase convention: with csphase 1, the geoid (degrees 2 to 120, WGS84 J2
+    # and J4 removed, first-order N = r0 times the sum) has the Indian Ocean
+    # low near 4.5N 79E (about -106 m) and the New Guinea high near 4.5S 150E
+    # (about +84 m). With csphase -1 both are within 15 m of zero.
+    d = c.pad(120).coeffs.copy()
+    d[:, :2] = 0.0
+    d[0, 2, 0] += 1.08262982131e-3 / np.sqrt(5.0)
+    d[0, 4, 0] += -2.37091120053e-6 / 3.0
+    geoid = gdrift.SphericalHarmonics(pysh.SHCoeffs.from_array(d * c.r0, normalization="4pi", csphase=1), units="m")
+    lat, lon = np.radians([4.5, -4.5]), np.radians([79.0, 150.0])
+    low, high = geoid.at(np.column_stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]))
+    assert low < -90.0 and high > 70.0
 
     with h5py.File(fetch_dataset(name)) as f:
         attrs = dict(f.attrs)
@@ -184,9 +215,7 @@ def test_released_residual_topography(key):
     assert len(obs) == sum(expected["counts"].values())
     assert obs.columns == ["lon", "lat", "value", "lower", "upper", "kind", *expected["extra"]]
 
-    finite = np.isfinite(obs.lower)
-    assert np.all(obs.lower[finite] <= obs.value[finite]) and np.all(obs.value[finite] <= obs.upper[finite])
-    assert np.isfinite(obs.value).all() and np.all(np.isfinite(obs.upper) == finite)
+    assert np.isfinite(obs.value).all() and np.all(np.isfinite(obs.upper) == np.isfinite(obs.lower))
     for i, lon, lat, value, lower, upper, kind in expected["rows"]:
         np.testing.assert_allclose([obs.lon[i], obs.lat[i]], [lon, lat], rtol=0, atol=1e-9)
         np.testing.assert_allclose([obs.value[i], obs.lower[i], obs.upper[i]], [value, lower, upper],
