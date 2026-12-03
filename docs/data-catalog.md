@@ -19,6 +19,12 @@ seismic = gdrift.SeismicModel("S40RTS")
 
 # 3D model that is not seismic (here mantle viscosity, in log10(Pa s))
 viscosity = gdrift.EarthModel3D.from_dataset("Lloyd_et_al_2024_GJI")
+
+# Gravity field model (needs pyshtools: pip install gdrift[sh])
+egm = gdrift.load("2d_gravity_EGM2008")
+
+# Residual topography (point observations with bounds and kinds)
+residual = gdrift.load("points_residualtopography_Holdt2022_oceanic")
 ```
 
 ## Citations
